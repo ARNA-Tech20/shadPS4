@@ -39,10 +39,44 @@ static inline OrbisPngDecColorSpace MapPngColor(int color) {
 
 void PngDecError(png_structp png_ptr, png_const_charp error_message) {
     LOG_ERROR(Lib_Png, "PNG error {}", error_message);
+    // libpng requires the error handler not to return: jump back to the setjmp in the caller.
+    png_longjmp(png_ptr, 1);
 }
 
 void PngDecWarning(png_structp png_ptr, png_const_charp error_message) {
     LOG_ERROR(Lib_Png, "PNG warning {}", error_message);
+}
+
+// Reads from the game's buffer, refusing to go past its end (truncated or damaged files).
+static void PngReadFromMemory(png_structp ps, png_bytep data, png_size_t len) {
+    if (len == 0) {
+        return;
+    }
+    auto pngdata = (PngStruct*)png_get_io_ptr(ps);
+    if (pngdata->offset > pngdata->size || len > pngdata->size - pngdata->offset) {
+        png_error(ps, "read past the end of the PNG data");
+    }
+    ::memcpy(data, pngdata->data + pngdata->offset, len);
+    pngdata->offset += len;
+}
+
+// Fresh libpng structures for one image. libpng cannot read a second image with the same
+// png_struct, so every decode starts with new ones (the handle keeps the latest pair).
+static bool ResetReader(PngHandler* pngh) {
+    if (pngh->png_ptr != nullptr) {
+        png_destroy_read_struct(&pngh->png_ptr, &pngh->info_ptr, nullptr);
+    }
+    pngh->png_ptr =
+        png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, PngDecError, PngDecWarning);
+    if (pngh->png_ptr == nullptr) {
+        return false;
+    }
+    pngh->info_ptr = png_create_info_struct(pngh->png_ptr);
+    if (pngh->info_ptr == nullptr) {
+        png_destroy_read_struct(&pngh->png_ptr, nullptr, nullptr);
+        return false;
+    }
+    return true;
 }
 
 s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memoryAddress,
@@ -51,7 +85,7 @@ s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memo
         LOG_ERROR(Lib_Png, "Invalid param!");
         return ORBIS_PNG_DEC_ERROR_INVALID_PARAM;
     }
-    if (memoryAddress == nullptr) {
+    if (memoryAddress == nullptr || handle == nullptr) {
         LOG_ERROR(Lib_Png, "Invalid memory address!");
         return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
     }
@@ -59,18 +93,15 @@ s32 PS4_SYSV_ABI scePngDecCreate(const OrbisPngDecCreateParam* param, void* memo
         LOG_ERROR(Lib_Png, "Invalid size! width = {}", param->max_image_width);
         return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
     }
+    if (memorySize < sizeof(PngHandler)) {
+        LOG_ERROR(Lib_Png, "Work memory too small: {}", memorySize);
+        return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
+    }
     auto pngh = (PngHandler*)memoryAddress;
-
-    pngh->png_ptr =
-        png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, PngDecError, PngDecWarning);
-
-    if (pngh->png_ptr == nullptr)
+    pngh->png_ptr = nullptr;
+    pngh->info_ptr = nullptr;
+    if (!ResetReader(pngh)) {
         return ORBIS_PNG_DEC_ERROR_FATAL;
-
-    pngh->info_ptr = png_create_info_struct(pngh->png_ptr);
-    if (pngh->info_ptr == nullptr) {
-        png_destroy_read_struct(&pngh->png_ptr, nullptr, nullptr);
-        return false;
     }
 
     *handle = pngh;
@@ -97,21 +128,28 @@ s32 PS4_SYSV_ABI scePngDecDecode(OrbisPngDecHandle handle, const OrbisPngDecDeco
               param->png_mem_size, param->image_mem_size, int(param->pixel_format),
               param->alpha_value, param->image_pitch);
 
+    if (param->png_mem_size < 8 || png_sig_cmp(param->png_mem_addr, 0, 8)) {
+        LOG_ERROR(Lib_Png, "Memory doesn't contain a valid png file");
+        return ORBIS_PNG_DEC_ERROR_INVALID_DATA;
+    }
+
     auto pngh = (PngHandler*)handle;
+    if (!ResetReader(pngh)) {
+        return ORBIS_PNG_DEC_ERROR_FATAL;
+    }
 
     const auto pngdata = PngStruct{
         .data = param->png_mem_addr,
         .size = param->png_mem_size,
         .offset = 0,
     };
-    png_set_read_fn(pngh->png_ptr, (void*)&pngdata,
-                    [](png_structp ps, png_bytep data, png_size_t len) {
-                        if (len == 0)
-                            return;
-                        auto pngdata = (PngStruct*)png_get_io_ptr(ps);
-                        ::memcpy(data, pngdata->data + pngdata->offset, len);
-                        pngdata->offset += len;
-                    });
+    png_set_read_fn(pngh->png_ptr, (void*)&pngdata, PngReadFromMemory);
+
+    // libpng errors (damaged or truncated data) come back here instead of crashing.
+    // Nothing below may hold C++ objects with destructors across a longjmp.
+    if (setjmp(png_jmpbuf(pngh->png_ptr))) {
+        return ORBIS_PNG_DEC_ERROR_DECODE_ERROR;
+    }
 
     png_read_info(pngh->png_ptr, pngh->info_ptr);
     const u32 width = png_get_image_width(pngh->png_ptr, pngh->info_ptr);
@@ -161,13 +199,19 @@ s32 PS4_SYSV_ABI scePngDecDecode(OrbisPngDecHandle handle, const OrbisPngDecDeco
     const s32 pass = png_set_interlace_handling(pngh->png_ptr);
     png_read_update_info(pngh->png_ptr, pngh->info_ptr);
 
-    const s32 num_channels = png_get_channels(pngh->png_ptr, pngh->info_ptr);
-    const s32 horizontal_bytes = num_channels * width;
-    const s32 stride = param->image_pitch > 0 ? param->image_pitch : horizontal_bytes;
+    const u64 row_bytes = png_get_rowbytes(pngh->png_ptr, pngh->info_ptr);
+    const u64 stride = param->image_pitch > 0 ? param->image_pitch : row_bytes;
+    // Never write past the game's output buffer.
+    if (height == 0 || stride < row_bytes ||
+        stride * (height - 1) + row_bytes > static_cast<u64>(param->image_mem_size)) {
+        LOG_ERROR(Lib_Png, "Output buffer too small: pitch = {}, row = {}, height = {}, size = {}",
+                  stride, row_bytes, height, param->image_mem_size);
+        return ORBIS_PNG_DEC_ERROR_INVALID_SIZE;
+    }
 
     for (int j = 0; j < pass; j++) {
         auto ptr = reinterpret_cast<png_bytep>(param->image_mem_addr);
-        for (int y = 0; y < height; y++) {
+        for (u32 y = 0; y < height; y++) {
             png_read_row(pngh->png_ptr, ptr, nullptr);
             ptr += stride;
         }
@@ -182,8 +226,14 @@ s32 PS4_SYSV_ABI scePngDecDecodeWithInputControl() {
 }
 
 s32 PS4_SYSV_ABI scePngDecDelete(OrbisPngDecHandle handle) {
-    auto pngh = *(PngHandler**)handle;
-    png_destroy_read_struct(&pngh->png_ptr, &pngh->info_ptr, nullptr);
+    if (handle == nullptr) {
+        return ORBIS_PNG_DEC_ERROR_INVALID_HANDLE;
+    }
+    // The handle is the PngHandler itself (see scePngDecCreate), not a pointer to one.
+    auto pngh = (PngHandler*)handle;
+    if (pngh->png_ptr != nullptr) {
+        png_destroy_read_struct(&pngh->png_ptr, &pngh->info_ptr, nullptr);
+    }
     return ORBIS_OK;
 }
 
@@ -194,6 +244,12 @@ s32 PS4_SYSV_ABI scePngDecParseHeader(const OrbisPngDecParseParam* param,
         return ORBIS_PNG_DEC_ERROR_INVALID_PARAM;
     }
 
+    if (param->png_mem_addr == nullptr || imageInfo == nullptr) {
+        return ORBIS_PNG_DEC_ERROR_INVALID_ADDR;
+    }
+    if (param->png_mem_size < 8) {
+        return ORBIS_PNG_DEC_ERROR_INVALID_DATA;
+    }
     u8 header[8];
     memcpy(header, param->png_mem_addr, 8);
     // Check if the header indicates a valid PNG file
@@ -205,8 +261,15 @@ s32 PS4_SYSV_ABI scePngDecParseHeader(const OrbisPngDecParseParam* param,
     auto png_ptr =
         png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, PngDecError, PngDecWarning);
 
+    if (png_ptr == nullptr) {
+        return ORBIS_PNG_DEC_ERROR_FATAL;
+    }
     // Create a libpng info structure
     auto info_ptr = png_create_info_struct(png_ptr);
+    if (info_ptr == nullptr) {
+        png_destroy_read_struct(&png_ptr, nullptr, nullptr);
+        return ORBIS_PNG_DEC_ERROR_FATAL;
+    }
 
     const auto pngdata = PngStruct{
         .data = param->png_mem_addr,
@@ -214,11 +277,11 @@ s32 PS4_SYSV_ABI scePngDecParseHeader(const OrbisPngDecParseParam* param,
         .offset = 0,
     };
 
-    png_set_read_fn(png_ptr, (void*)&pngdata, [](png_structp ps, png_bytep data, png_size_t len) {
-        auto pngdata = (PngStruct*)png_get_io_ptr(ps);
-        ::memcpy(data, pngdata->data + pngdata->offset, len);
-        pngdata->offset += len;
-    });
+    png_set_read_fn(png_ptr, (void*)&pngdata, PngReadFromMemory);
+    if (setjmp(png_jmpbuf(png_ptr))) {
+        png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
+        return ORBIS_PNG_DEC_ERROR_INVALID_DATA;
+    }
 
     // Now call png_read_info with our pngPtr as image handle, and infoPtr to receive the file
     // info.
