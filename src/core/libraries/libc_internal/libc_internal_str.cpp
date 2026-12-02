@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdint>
+#include <cstring>
+
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
@@ -9,22 +12,61 @@
 
 namespace Libraries::LibcInternal {
 
+// The *_s functions follow C11 Annex K (what the PS4 libc implements), the same on every host.
+// Before, Linux/macOS ignored the sizes (strcpy instead of strncpy_s: buffer overflows, and a
+// "count" that was never applied), and Windows used the MSVC CRT, whose invalid-parameter handler
+// ends the whole emulator where the PS4 returns an error. PS4 errno values match these.
+static constexpr s32 PS4_EINVAL = 22;
+static constexpr s32 PS4_ERANGE = 34;
+static constexpr size_t PS4_RSIZE_MAX = SIZE_MAX >> 1;
+
+static size_t BoundedLength(const char* s, size_t max) {
+    size_t n = 0;
+    while (n < max && s[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
 s32 PS4_SYSV_ABI internal_strcpy_s(char* dest, size_t dest_size, const char* src) {
-#ifdef _WIN64
-    return strcpy_s(dest, dest_size, src);
-#else
-    std::strcpy(dest, src);
-    return 0; // ALL OK
-#endif
+    if (dest == nullptr || dest_size == 0 || dest_size > PS4_RSIZE_MAX) {
+        return PS4_EINVAL;
+    }
+    if (src == nullptr) {
+        dest[0] = '\0';
+        return PS4_EINVAL;
+    }
+    const size_t len = BoundedLength(src, dest_size);
+    if (len >= dest_size) {
+        dest[0] = '\0';
+        return PS4_ERANGE;
+    }
+    std::memmove(dest, src, len);
+    dest[len] = '\0';
+    return 0;
 }
 
 s32 PS4_SYSV_ABI internal_strcat_s(char* dest, size_t dest_size, const char* src) {
-#ifdef _WIN64
-    return strcat_s(dest, dest_size, src);
-#else
-    std::strcat(dest, src);
-    return 0; // ALL OK
-#endif
+    if (dest == nullptr || dest_size == 0 || dest_size > PS4_RSIZE_MAX) {
+        return PS4_EINVAL;
+    }
+    if (src == nullptr) {
+        dest[0] = '\0';
+        return PS4_EINVAL;
+    }
+    const size_t used = BoundedLength(dest, dest_size);
+    if (used == dest_size) { // dest was not terminated within its size
+        dest[0] = '\0';
+        return PS4_EINVAL;
+    }
+    const size_t len = BoundedLength(src, dest_size - used);
+    if (used + len >= dest_size) {
+        dest[0] = '\0';
+        return PS4_ERANGE;
+    }
+    std::memmove(dest + used, src, len);
+    dest[used + len] = '\0';
+    return 0;
 }
 
 s32 PS4_SYSV_ABI internal_strcmp(const char* str1, const char* str2) {
@@ -44,12 +86,21 @@ char* PS4_SYSV_ABI internal_strncpy(char* dest, const char* src, std::size_t cou
 }
 
 s32 PS4_SYSV_ABI internal_strncpy_s(char* dest, size_t destsz, const char* src, size_t count) {
-#ifdef _WIN64
-    return strncpy_s(dest, destsz, src, count);
-#else
-    std::strcpy(dest, src);
+    if (dest == nullptr || destsz == 0 || destsz > PS4_RSIZE_MAX) {
+        return PS4_EINVAL;
+    }
+    if (src == nullptr || count > PS4_RSIZE_MAX) {
+        dest[0] = '\0';
+        return PS4_EINVAL;
+    }
+    const size_t len = BoundedLength(src, count < destsz ? count : destsz);
+    if (len >= destsz) {
+        dest[0] = '\0';
+        return PS4_ERANGE;
+    }
+    std::memmove(dest, src, len);
+    dest[len] = '\0';
     return 0;
-#endif
 }
 
 char* PS4_SYSV_ABI internal_strcat(char* dest, const char* src) {
