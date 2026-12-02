@@ -586,12 +586,15 @@ int PS4_SYSV_ABI sceRtcGetDosTime(OrbisRtcDateTime* pTime, u32* dosTime) {
         return isValid;
     }
 
-    *dosTime |= (pTime->second / 2) & 0x1F;
-    *dosTime |= (pTime->minute & 0x3F) << 5;
-    *dosTime |= (pTime->hour & 0x1F) << 11;
-    *dosTime |= (pTime->day & 0x1F) << 16;
-    *dosTime |= (pTime->month & 0x0F) << 21;
-    *dosTime |= ((pTime->year - 1980) & 0x7F) << 25;
+    // Built in a local: OR-ing into *dosTime kept whatever the game's variable held before.
+    u32 value = 0;
+    value |= (pTime->second / 2) & 0x1F;
+    value |= (pTime->minute & 0x3F) << 5;
+    value |= (pTime->hour & 0x1F) << 11;
+    value |= (pTime->day & 0x1F) << 16;
+    value |= (pTime->month & 0x0F) << 21;
+    value |= ((pTime->year - 1980) & 0x7F) << 25;
+    *dosTime = value;
 
     return ORBIS_OK;
 }
@@ -606,25 +609,31 @@ int PS4_SYSV_ABI sceRtcGetTick(OrbisRtcDateTime* pTime, OrbisRtcTick* pTick) {
     if (isTimeValid != 0)
         return isTimeValid;
 
-    if (pTime->month > 2) {
-        pTime->month -= 3;
+    // Work on copies: this used to shift the caller's month/year in place, so a game's date (and
+    // the dates of sceRtcGetTime_t / sceRtcGetWin32FileTime callers) came back changed.
+    int month = pTime->month;
+    int year = pTime->year;
+    if (month > 2) {
+        month -= 3;
     } else {
-        pTime->month += 9;
-        pTime->year -= 1;
+        month += 9;
+        year -= 1;
     }
 
-    int c = pTime->year / 100;
-    int ya = pTime->year - 100 * c;
+    int c = year / 100;
+    int ya = year - 100 * c;
 
     u64 days;
     u64 msec;
 
-    days = ((146097 * c) >> 2) + ((1461 * ya) >> 2) + (153 * pTime->month + 2) / 5 + pTime->day;
+    days = ((146097 * c) >> 2) + ((1461 * ya) >> 2) + (153 * month + 2) / 5 + pTime->day;
     days -= 307;
     days *= 86400000000;
 
-    msec = pTime->hour * 3600000000 + pTime->minute * 60000000 + pTime->second * 1000000 +
-           pTime->microsecond;
+    // 64-bit math: "minute * 60000000" overflowed int from minute 36 on, giving wrong ticks.
+    msec = static_cast<u64>(pTime->hour) * 3600000000ULL +
+           static_cast<u64>(pTime->minute) * 60000000ULL +
+           static_cast<u64>(pTime->second) * 1000000ULL + pTime->microsecond;
 
     pTick->tick = days + msec;
 
