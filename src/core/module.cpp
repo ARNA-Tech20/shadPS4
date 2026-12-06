@@ -118,9 +118,20 @@ Module::Module(Core::MemoryManager* memory_, const std::filesystem::path& file_,
     elf.Open(std::move(handle));
     if (elf.IsElfFile()) {
         LoadModuleToMemory(max_tls_index, is_dynamic);
-        Core::Stall::NoteModule(name, base_virtual_addr, aligned_base_size);
         LoadDynamicInfo();
         LoadSymbols();
+        // ArnaSX2: the freeze report prints addresses in this module by name.
+        std::vector<std::pair<u64, std::string>> functions;
+        for (const auto& record : export_sym.GetSymbols()) {
+            if (record.virtual_address == 0 ||
+                record.symbol.type != Loader::SymbolType::Function) {
+                continue;
+            }
+            functions.emplace_back(record.virtual_address, record.symbol.nidName != "UNK"
+                                                               ? record.symbol.nidName
+                                                               : record.symbol.name);
+        }
+        Core::Stall::NoteModule(name, base_virtual_addr, aligned_base_size, std::move(functions));
     }
 }
 

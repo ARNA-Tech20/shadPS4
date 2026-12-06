@@ -6,6 +6,7 @@
 #include <cstring>
 #include "common/scope_exit.h"
 #include "common/types.h"
+#include "core/stall_report.h"
 #ifdef _WIN32
 #include <malloc.h>
 #endif
@@ -59,6 +60,8 @@ struct HostCallWrapperImpl<func> {
     static ReturnType PS4_SYSV_ABI wrap(Args... args) {
         const VAddr previous_caller = g_guest_caller_address;
         g_guest_caller_address = reinterpret_cast<VAddr>(__builtin_return_address(0));
+        // ArnaSX2: remembered for the freeze report.
+        Stall::NoteHostCall(reinterpret_cast<u64>(&HostCallWrapperImpl::wrap));
         SCOPE_EXIT {
             g_guest_caller_address = previous_caller;
         };

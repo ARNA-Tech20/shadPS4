@@ -9,6 +9,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
@@ -26,7 +28,8 @@ namespace {
 constexpr size_t MaxThreads = 512;
 constexpr size_t MaxModules = 256;
 constexpr size_t NameLen = 32;
-constexpr u32 MaxFrames = 12;
+constexpr u32 MaxFrames = 16;
+constexpr u32 MaxPositions = 4;
 constexpr int MaxReports = 8;
 
 struct Slot {
@@ -40,15 +43,19 @@ struct Slot {
     std::atomic<s64> since_ms{0};
     std::atomic<DescribeFn> describe{nullptr};
     char object_name[NameLen]{};
+    const CallRing* ring{};
 #ifdef _WIN64
     HANDLE handle{};
 #endif
 };
 
+using SymbolList = std::vector<std::pair<u64, std::string>>;
+
 struct ModuleRange {
     char name[40]{};
     u64 base{};
     u64 size{};
+    const SymbolList* symbols{}; // sorted by address; never freed
 };
 
 struct Sample {
@@ -56,6 +63,8 @@ struct Sample {
     bool moved{};
     u64 rip{};
     u64 rsp{};
+    u32 num_positions{};
+    u64 positions[MaxPositions]{}; // other places a running thread was seen at
     u32 num_guest{};
     u32 num_host{};
     u64 guest[MaxFrames]{};
@@ -73,6 +82,10 @@ struct Snapshot {
     DescribeFn describe{};
     char object_name[NameLen]{};
     Sample sample{};
+    bool have_ring{};
+    u32 calls_before{};
+    u32 calls_after{};
+    u64 calls[CallRing::Size]{};
 };
 
 std::mutex g_slots_mutex;
@@ -156,7 +169,19 @@ bool InEmulator(u64 addr) {
 
 std::string Describe(u64 addr) {
     if (const auto* mod = FindModule(addr)) {
-        return fmt::format("{}+{:#x}", mod->name, addr - mod->base);
+        std::string text = fmt::format("{}+{:#x}", mod->name, addr - mod->base);
+        // The nearest exported function at or below the address. A function that is not exported
+        // shows up as a large offset from its neighbour, so the plain offset stays in front.
+        if (mod->symbols != nullptr && !mod->symbols->empty()) {
+            auto it = std::upper_bound(
+                mod->symbols->begin(), mod->symbols->end(), addr,
+                [](u64 value, const std::pair<u64, std::string>& sym) { return value < sym.first; });
+            if (it != mod->symbols->begin()) {
+                --it;
+                text += fmt::format(" [{}+{:#x}]", it->second, addr - it->first);
+            }
+        }
+        return text;
     }
     if (InEmulator(addr)) {
         return fmt::format("emulator+{:#x}", addr - g_exe_base);
@@ -287,6 +312,10 @@ void ResampleThread(HANDLE handle, Sample& out, bool collect) {
         if (ctx.Rip != out.rip || ctx.Rsp != out.rsp) {
             out.moved = true;
         }
+        if (ctx.Rip != out.rip && out.num_positions < MaxPositions &&
+            !Seen(out.positions, out.num_positions, ctx.Rip)) {
+            out.positions[out.num_positions++] = ctx.Rip;
+        }
         if (collect) {
             ScanStack(ctx.Rsp, out);
         }
@@ -350,6 +379,7 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
     }
 
     const s64 now_ms = NowMs();
+    const auto watch_begin = std::chrono::steady_clock::now();
     u32 count = 0;
     for (auto& slot : g_slots) {
         if (!slot.used) {
@@ -366,6 +396,10 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
         snap.since_ms = slot.since_ms.load(std::memory_order_relaxed);
         snap.describe = slot.describe.load(std::memory_order_relaxed);
         SnapshotName(snap.object_name, slot.object_name);
+        if (slot.ring != nullptr) {
+            snap.have_ring = true;
+            snap.calls_before = slot.ring->next;
+        }
 #ifdef _WIN64
         SampleThread(slot.handle, snap.sample);
 #endif
@@ -387,7 +421,30 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
             ResampleThread(slot.handle, snap.sample, snap.what == nullptr);
         }
     }
+#else
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
 #endif
+    // How many system calls each thread made while it was being watched, and the latest ones.
+    {
+        u32 index = 0;
+        for (auto& slot : g_slots) {
+            if (!slot.used) {
+                continue;
+            }
+            if (index >= count) {
+                break;
+            }
+            auto& snap = g_snapshots[index++];
+            if (snap.have_ring && slot.ring != nullptr) {
+                snap.calls_after = slot.ring->next;
+                std::memcpy(snap.calls, slot.ring->calls, sizeof(snap.calls));
+            } else {
+                snap.have_ring = false;
+            }
+        }
+    }
+    const double watched_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - watch_begin).count();
     g_slots_mutex.unlock();
 
     LOG_WARNING(Core,
@@ -430,6 +487,10 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
             line = fmt::format("'{}': {} at {}", name,
                                snap.sample.moved ? "running" : "not moving, no wait recorded,",
                                Describe(snap.sample.rip));
+            if (snap.sample.num_positions != 0) {
+                line += "; also seen at ";
+                line += JoinAddresses(snap.sample.positions, snap.sample.num_positions);
+            }
         } else {
             line = fmt::format("'{}': no wait recorded", name);
         }
@@ -441,6 +502,34 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
         if (snap.sample.num_host != 0) {
             LOG_WARNING(Core, "    emulator: {}",
                         JoinAddresses(snap.sample.host, snap.sample.num_host));
+        }
+        if (snap.have_ring && snap.calls_after != 0) {
+            // Newest first; a run of the same call is written once with its length.
+            std::string calls;
+            u32 listed = 0;
+            const u32 available = (std::min)(snap.calls_after, CallRing::Size);
+            for (u32 back = 1; back <= available && listed < 16;) {
+                const u64 call = snap.calls[(snap.calls_after - back) % CallRing::Size];
+                u32 run = 1;
+                while (back + run <= available &&
+                       snap.calls[(snap.calls_after - back - run) % CallRing::Size] == call) {
+                    ++run;
+                }
+                if (listed++ != 0) {
+                    calls += ", ";
+                }
+                calls += InEmulator(call) ? fmt::format("+{:#x}", call - g_exe_base)
+                                          : fmt::format("{:#x}", call);
+                if (run > 1) {
+                    calls += fmt::format(" x{}", run);
+                }
+                back += run;
+            }
+            const double rate = watched_seconds > 0.0
+                                    ? (snap.calls_after - snap.calls_before) / watched_seconds
+                                    : 0.0;
+            LOG_WARNING(Core, "    system calls: {:.0f} per second now, {} in total; latest first: {}",
+                        rate, snap.calls_after, calls);
         }
     }
     LOG_WARNING(Core, "--- End of freeze report {} ---", number);
@@ -547,6 +636,7 @@ void RegisterCurrentThread(const void* owner, std::string_view name) {
         slot.since_ms.store(0, std::memory_order_relaxed);
         slot.describe.store(nullptr, std::memory_order_relaxed);
         slot.what.store(nullptr, std::memory_order_release);
+        slot.ring = &t_call_ring;
 #ifdef _WIN64
         slot.handle = nullptr;
         if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
@@ -578,6 +668,7 @@ void UnregisterCurrentThread() {
     }
 #endif
     s->owner = nullptr;
+    s->ring = nullptr;
     s->used = false;
 }
 
@@ -594,9 +685,14 @@ void SetThreadName(const void* owner, std::string_view name) {
     }
 }
 
-void NoteModule(std::string_view name, u64 base, u64 size) {
+void NoteModule(std::string_view name, u64 base, u64 size, SymbolList symbols) {
     if (base == 0 || size == 0) {
         return;
+    }
+    const SymbolList* sorted = nullptr;
+    if (!symbols.empty()) {
+        std::sort(symbols.begin(), symbols.end());
+        sorted = new SymbolList(std::move(symbols)); // kept for the life of the process
     }
     std::scoped_lock lock{g_modules_mutex};
     const u32 index = g_num_modules.load(std::memory_order_relaxed);
@@ -607,6 +703,7 @@ void NoteModule(std::string_view name, u64 base, u64 size) {
     CopyName(mod.name, name);
     mod.base = base;
     mod.size = size;
+    mod.symbols = sorted;
     g_num_modules.store(index + 1, std::memory_order_release);
 }
 

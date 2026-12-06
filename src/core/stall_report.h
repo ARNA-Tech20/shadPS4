@@ -4,7 +4,10 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include "common/types.h"
 
 // ArnaSX2: freeze report.
@@ -49,8 +52,25 @@ void RegisterCurrentThread(const void* owner, std::string_view name);
 void UnregisterCurrentThread();
 void SetThreadName(const void* owner, std::string_view name);
 
-/// Remembers where a game module is loaded so addresses can be printed as "module+offset".
-void NoteModule(std::string_view name, u64 base, u64 size);
+/// Remembers where a game module is loaded so addresses can be printed as "module+offset", and
+/// its exported functions (address, name) so they can also be printed as "function+offset".
+void NoteModule(std::string_view name, u64 base, u64 size,
+                std::vector<std::pair<u64, std::string>> symbols = {});
+
+/// The system calls a thread made most recently. Each entry is the address of the call's wrapper
+/// (Core::HostCallWrapperImpl<function>::wrap), which the link map turns back into a name.
+struct CallRing {
+    static constexpr u32 Size = 32;
+    u32 next{};
+    u64 calls[Size]{};
+};
+inline thread_local CallRing t_call_ring{};
+
+inline void NoteHostCall(u64 wrapper) noexcept {
+    auto& ring = t_call_ring;
+    ring.calls[ring.next % CallRing::Size] = wrapper;
+    ++ring.next;
+}
 
 /// Progress counters. The first flip starts the watchdog.
 void NoteFlip();
