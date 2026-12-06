@@ -494,18 +494,27 @@ s32 PS4_SYSV_ABI sceKernelGettimezone(OrbisKernelTimezone* tz) {
 }
 
 s32 PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(time_t param_1, int64_t param_2, time_t* seconds,
-                                                OrbisKernelTimezone* timezone, s32* dst_seconds) {
-    if (timezone) {
-        sceKernelGettimezone(timezone);
-        param_1 -= (timezone->tz_minuteswest + timezone->tz_dsttime) * 60;
-        if (seconds) {
-            *seconds = param_1;
-        }
-        if (dst_seconds) {
-            *dst_seconds = timezone->tz_dsttime * 60;
-        }
-    } else {
-        return ORBIS_KERNEL_ERROR_EINVAL;
+                                                OrbisTimesec* st, s32* dst_seconds) {
+    // ArnaSX2: every output is optional, and the fourth one is the same time/offset record that
+    // sceKernelConvertUtcToLocaltime fills (not a struct timezone). Before, a caller that passed
+    // no record got an error and an unset result, and a caller that passed one got the zone's
+    // minutes written over its time field with the two offsets left unset. The game's own C
+    // library calls this from mktime(), so either case handed the game a garbage time.
+    OrbisKernelTimezone tz{};
+    if (const s32 ret = sceKernelGettimezone(&tz); ret != ORBIS_OK) {
+        return ret;
+    }
+    const time_t utc = param_1 - static_cast<time_t>(tz.tz_minuteswest + tz.tz_dsttime) * 60;
+    if (seconds) {
+        *seconds = utc;
+    }
+    if (st) {
+        st->t = utc;
+        st->west_sec = static_cast<u32>(tz.tz_minuteswest * 60);
+        st->dst_sec = static_cast<u32>(tz.tz_dsttime * 60);
+    }
+    if (dst_seconds) {
+        *dst_seconds = tz.tz_dsttime * 60;
     }
     return ORBIS_OK;
 }
@@ -521,8 +530,10 @@ Common::NativeClock* GetClock() {
 
 } // namespace Dev
 
+// ArnaSX2: the last output is a 32-bit count of seconds, as in sceKernelConvertLocaltimeToUtc.
+// Writing 64 bits there cleared four bytes next to the caller's variable.
 s32 PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(time_t time, time_t* local_time,
-                                                struct OrbisTimesec* st, u64* dst_sec) {
+                                                struct OrbisTimesec* st, s32* dst_sec) {
     LOG_TRACE(Kernel, "Called");
 #ifdef _WIN32
     time_t t = time;
