@@ -26,7 +26,7 @@ namespace {
 constexpr size_t MaxThreads = 512;
 constexpr size_t MaxModules = 256;
 constexpr size_t NameLen = 32;
-constexpr u32 MaxFrames = 8;
+constexpr u32 MaxFrames = 12;
 constexpr int MaxReports = 8;
 
 struct Slot {
@@ -274,7 +274,9 @@ void SampleThread(HANDLE handle, Sample& out) {
 }
 
 /// Looks again a moment later: a thread whose position has not changed is blocked, not busy.
-void ResampleThread(HANDLE handle, Sample& out) {
+/// With `collect`, the callers found on its stack this time are added to the ones already seen,
+/// so a thread that keeps running shows which emulator functions it goes through.
+void ResampleThread(HANDLE handle, Sample& out, bool collect) {
     if (!out.have || handle == nullptr || SuspendThread(handle) == static_cast<DWORD>(-1)) {
         return;
     }
@@ -282,7 +284,12 @@ void ResampleThread(HANDLE handle, Sample& out) {
     std::memset(&ctx, 0, sizeof(ctx));
     ctx.ContextFlags = CONTEXT_CONTROL;
     if (GetThreadContext(handle, &ctx)) {
-        out.moved = ctx.Rip != out.rip || ctx.Rsp != out.rsp;
+        if (ctx.Rip != out.rip || ctx.Rsp != out.rsp) {
+            out.moved = true;
+        }
+        if (collect) {
+            ScanStack(ctx.Rsp, out);
+        }
     }
     ResumeThread(handle);
 }
@@ -364,8 +371,10 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
 #endif
     }
 #ifdef _WIN64
-    std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    {
+    // A few more looks, a moment apart. Threads with a recorded wait are only checked for
+    // movement; the others also have their callers collected.
+    for (int round = 0; round < 6; ++round) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
         u32 index = 0;
         for (auto& slot : g_slots) {
             if (!slot.used) {
@@ -374,7 +383,8 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
             if (index >= count) {
                 break;
             }
-            ResampleThread(slot.handle, g_snapshots[index++].sample);
+            auto& snap = g_snapshots[index++];
+            ResampleThread(slot.handle, snap.sample, snap.what == nullptr);
         }
     }
 #endif
