@@ -7,6 +7,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "common/types.h"
+#include "core/stall_report.h"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -65,6 +66,7 @@ struct IrqController {
     void Signal(InterruptId irq) {
         ASSERT_MSG(static_cast<u32>(irq) <= static_cast<u32>(InterruptId::InterruptIdMax),
                    "Unexpected IRQ signaled");
+        Core::Stall::NoteInterrupt(static_cast<u32>(irq));
         auto& ctx = irq_contexts.try_emplace(irq).first->second;
         std::unique_lock lock{ctx.m_lock};
 

@@ -38,6 +38,7 @@ struct Slot {
     std::atomic<u64> object{0};
     std::atomic<u64> extra{0};
     std::atomic<s64> since_ms{0};
+    std::atomic<DescribeFn> describe{nullptr};
     char object_name[NameLen]{};
 #ifdef _WIN64
     HANDLE handle{};
@@ -69,6 +70,7 @@ struct Snapshot {
     u64 object{};
     u64 extra{};
     s64 since_ms{};
+    DescribeFn describe{};
     char object_name[NameLen]{};
     Sample sample{};
 };
@@ -88,6 +90,28 @@ std::atomic<u64> g_flips{0};
 std::atomic<u64> g_submits{0};
 std::atomic<u64> g_submit_dones{0};
 std::atomic<bool> g_watchdog_started{false};
+
+// GPU interrupts by Platform::InterruptId: 0..6 release memory, 8 flip, 9 idle, 0x40 end of pipe.
+constexpr u32 NumIrqs = 0x41;
+std::array<std::atomic<u64>, NumIrqs> g_irqs;
+
+struct IrqCounts {
+    u64 release_mem{};
+    u64 flip{};
+    u64 idle{};
+    u64 end_of_pipe{};
+};
+
+IrqCounts ReadIrqs() {
+    IrqCounts counts;
+    for (u32 i = 0; i <= 6; ++i) {
+        counts.release_mem += g_irqs[i].load(std::memory_order_relaxed);
+    }
+    counts.flip = g_irqs[0x08].load(std::memory_order_relaxed);
+    counts.idle = g_irqs[0x09].load(std::memory_order_relaxed);
+    counts.end_of_pipe = g_irqs[0x40].load(std::memory_order_relaxed);
+    return counts;
+}
 
 u64 g_exe_base = 0;
 u64 g_exe_size = 0;
@@ -299,7 +323,8 @@ std::string JoinAddresses(const u64* list, u32 count) {
     return text;
 }
 
-void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 submit_dones) {
+void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 submit_dones,
+                const IrqCounts& irqs) {
     // A guest thread can be stopped by the game's own signal handler while it holds this lock, so
     // never wait for it without a limit.
     bool locked = false;
@@ -332,6 +357,7 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
         snap.object = slot.object.load(std::memory_order_relaxed);
         snap.extra = slot.extra.load(std::memory_order_relaxed);
         snap.since_ms = slot.since_ms.load(std::memory_order_relaxed);
+        snap.describe = slot.describe.load(std::memory_order_relaxed);
         SnapshotName(snap.object_name, slot.object_name);
 #ifdef _WIN64
         SampleThread(slot.handle, snap.sample);
@@ -356,8 +382,10 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
 
     LOG_WARNING(Core,
                 "--- Freeze report {}: no new frame for {} s (frames shown so far: {}; since the "
-                "last frame the game sent {} command buffers and ended {} frames) ---",
-                number, stalled_seconds, flips, submits, submit_dones);
+                "last frame the game sent {} command buffers and ended {} frames; GPU interrupts "
+                "since then: {} end of pipe, {} flip, {} idle, {} release memory) ---",
+                number, stalled_seconds, flips, submits, submit_dones, irqs.end_of_pipe,
+                irqs.flip, irqs.idle, irqs.release_mem);
     for (u32 i = 0; i < count; ++i) {
         const auto& snap = g_snapshots[i];
         const char* name = snap.thread_name[0] != '\0' ? snap.thread_name : "(no name)";
@@ -377,6 +405,16 @@ void EmitReport(int number, s64 stalled_seconds, u64 flips, u64 submits, u64 sub
                 line += fmt::format(", see thread '{}'", holder);
             } else if (snap.extra != 0) {
                 line += fmt::format(" [{:#x}]", snap.extra);
+            }
+            if (snap.describe != nullptr) {
+                char note[200];
+                note[0] = '\0';
+                snap.describe(snap.object, note, sizeof(note));
+                note[sizeof(note) - 1] = '\0';
+                if (note[0] != '\0') {
+                    line += "; ";
+                    line += note;
+                }
             }
         } else if (snap.sample.have) {
             line = fmt::format("'{}': {} at {}", name,
@@ -407,6 +445,7 @@ void WatchdogMain() {
     u64 last_flips = g_flips.load();
     u64 submits_then = g_submits.load();
     u64 dones_then = g_submit_dones.load();
+    IrqCounts irqs_then = ReadIrqs();
     auto last_progress = steady_clock::now();
     int stage = 0;
     int total = 0;
@@ -419,6 +458,7 @@ void WatchdogMain() {
             last_progress = now;
             submits_then = g_submits.load();
             dones_then = g_submit_dones.load();
+            irqs_then = ReadIrqs();
             stage = 0;
             continue;
         }
@@ -430,14 +470,20 @@ void WatchdogMain() {
         }
         ++stage;
         ++total;
+        IrqCounts irqs = ReadIrqs();
+        irqs.release_mem -= irqs_then.release_mem;
+        irqs.flip -= irqs_then.flip;
+        irqs.idle -= irqs_then.idle;
+        irqs.end_of_pipe -= irqs_then.end_of_pipe;
         EmitReport(total, stalled, flips, g_submits.load() - submits_then,
-                   g_submit_dones.load() - dones_then);
+                   g_submit_dones.load() - dones_then, irqs);
     }
 }
 
 } // namespace
 
-WaitScope::WaitScope(const char* what, u64 object, u64 extra, std::string_view name) noexcept {
+WaitScope::WaitScope(const char* what, u64 object, u64 extra, std::string_view name,
+                     DescribeFn describe) noexcept {
     Slot* s = t_slot;
     slot = s;
     if (s == nullptr) {
@@ -447,6 +493,7 @@ WaitScope::WaitScope(const char* what, u64 object, u64 extra, std::string_view n
     prev_object = s->object.load(std::memory_order_relaxed);
     prev_extra = s->extra.load(std::memory_order_relaxed);
     prev_since_ms = s->since_ms.load(std::memory_order_relaxed);
+    prev_describe = s->describe.load(std::memory_order_relaxed);
     std::memcpy(prev_name, s->object_name, sizeof(prev_name));
 
     s->what.store(nullptr, std::memory_order_release);
@@ -454,6 +501,7 @@ WaitScope::WaitScope(const char* what, u64 object, u64 extra, std::string_view n
     s->object.store(object, std::memory_order_relaxed);
     s->extra.store(extra, std::memory_order_relaxed);
     s->since_ms.store(NowMs(), std::memory_order_relaxed);
+    s->describe.store(describe, std::memory_order_relaxed);
     s->what.store(what, std::memory_order_release);
 }
 
@@ -468,6 +516,7 @@ WaitScope::~WaitScope() {
     s->object.store(prev_object, std::memory_order_relaxed);
     s->extra.store(prev_extra, std::memory_order_relaxed);
     s->since_ms.store(prev_since_ms, std::memory_order_relaxed);
+    s->describe.store(prev_describe, std::memory_order_relaxed);
     s->what.store(prev_what, std::memory_order_release);
 }
 
@@ -486,6 +535,7 @@ void RegisterCurrentThread(const void* owner, std::string_view name) {
         slot.object.store(0, std::memory_order_relaxed);
         slot.extra.store(0, std::memory_order_relaxed);
         slot.since_ms.store(0, std::memory_order_relaxed);
+        slot.describe.store(nullptr, std::memory_order_relaxed);
         slot.what.store(nullptr, std::memory_order_release);
 #ifdef _WIN64
         slot.handle = nullptr;
@@ -566,6 +616,12 @@ void NoteSubmit() {
 
 void NoteSubmitDone() {
     g_submit_dones.fetch_add(1, std::memory_order_relaxed);
+}
+
+void NoteInterrupt(u32 irq) {
+    if (irq < NumIrqs) {
+        g_irqs[irq].fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 } // namespace Core::Stall

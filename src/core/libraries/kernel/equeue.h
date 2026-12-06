@@ -193,6 +193,9 @@ public:
     int WaitForSmallTimer(OrbisKernelEvent* ev, int num, u32 micros);
 
     bool EventExists(u64 id, s16 filter);
+
+    /// ArnaSX2: lists the events this queue waits for, for the freeze report. Never blocks.
+    void DescribeWait(char* out, size_t size);
     void Close();
 
 private:

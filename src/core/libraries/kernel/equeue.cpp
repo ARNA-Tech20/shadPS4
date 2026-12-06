@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstring>
 #include <span>
 #include <thread>
 #include <magic_enum/magic_enum.hpp>
@@ -28,6 +30,78 @@ extern void KernelSignalRequest();
 static std::mutex kqueues_mutex;
 static std::unordered_map<s32, std::shared_ptr<EqueueInternal>> kqueues;
 static constexpr auto HrTimerSpinlockThresholdNs = 1200000u;
+
+// ArnaSX2: freeze report. Runs on the watchdog thread; the queue is found again by its handle
+// because the waiting thread may have left and deleted it, and no lock is waited for because a
+// frozen game thread may be holding it.
+static void DescribeEqueueWait(u64 handle, char* out, size_t size) {
+    std::shared_ptr<EqueueInternal> equeue;
+    {
+        std::unique_lock lock{kqueues_mutex, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            return;
+        }
+        const auto it = kqueues.find(static_cast<s32>(handle));
+        if (it == kqueues.end()) {
+            return;
+        }
+        equeue = it->second;
+    }
+    equeue->DescribeWait(out, size);
+}
+
+void EqueueInternal::DescribeWait(char* out, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    std::string text;
+    {
+        std::unique_lock lock{m_mutex, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            text = "its lock is held by another thread";
+        } else {
+            text = fmt::format("{} events:", m_events.size());
+            int shown = 0;
+            for (const auto& ev : m_events) {
+                if (shown++ == 6) {
+                    text += " ...";
+                    break;
+                }
+                const char* kind = "";
+                switch (ev.event.filter) {
+                case OrbisKernelEvent::Filter::User:
+                    kind = " user";
+                    break;
+                case OrbisKernelEvent::Filter::VideoOut:
+                    kind = " video out";
+                    break;
+                case OrbisKernelEvent::Filter::GraphicsCore:
+                    kind = " GPU";
+                    break;
+                case OrbisKernelEvent::Filter::HrTimer:
+                case OrbisKernelEvent::Filter::Timer:
+                    kind = " timer";
+                    break;
+                case OrbisKernelEvent::Filter::Read:
+                case OrbisKernelEvent::Filter::Write:
+                    kind = " file or socket";
+                    break;
+                default:
+                    break;
+                }
+                text += fmt::format(" [id {:#x} filter {}{}{}]", ev.event.ident,
+                                    static_cast<s16>(ev.event.filter), kind,
+                                    ev.IsTriggered() ? ", triggered" : "");
+            }
+            if (!m_small_timers.empty()) {
+                text += fmt::format(" and {} short timers", m_small_timers.size());
+            }
+        }
+    }
+    const size_t len = (std::min)(text.size(), size - 1);
+    std::memcpy(out, text.data(), len);
+    out[len] = '\0';
+}
 
 std::shared_ptr<EqueueInternal> GetEqueue(OrbisKernelEqueue eq) {
     std::scoped_lock lock{kqueues_mutex};
@@ -200,7 +274,8 @@ int EqueueInternal::WaitForEvents(OrbisKernelEvent* ev, int num, const OrbisKern
     }
     const auto micros = timo ? *timo : 0u;
 
-    Core::Stall::WaitScope stall{"sceKernelWaitEqueue", reinterpret_cast<u64>(this), 0, m_name};
+    Core::Stall::WaitScope stall{"sceKernelWaitEqueue", static_cast<u64>(m_handle), 0, m_name,
+                                 &DescribeEqueueWait};
 
     if (HasSmallTimer()) {
         // If a small timer is set, just wait for it to expire.

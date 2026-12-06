@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <string_view>
 #include "common/types.h"
 
@@ -15,13 +16,18 @@
 
 namespace Core::Stall {
 
+/// Writes a short note about the object a thread waits on into `out`, for the report. It runs on
+/// the watchdog thread while the game may be changing things, so it has to find the object again
+/// from `object` (a handle, not a pointer it could outlive) and must never wait for a lock.
+using DescribeFn = void (*)(u64 object, char* out, size_t size);
+
 /// Marks the calling thread as blocked in `what` until the scope ends. `what` must be a string
 /// literal. Scopes nest: a guest signal handler that waits while its thread is already waiting
 /// puts the outer description back when it returns.
 class WaitScope {
 public:
     explicit WaitScope(const char* what, u64 object = 0, u64 extra = 0,
-                       std::string_view name = {}) noexcept;
+                       std::string_view name = {}, DescribeFn describe = nullptr) noexcept;
     ~WaitScope();
 
     WaitScope(const WaitScope&) = delete;
@@ -33,6 +39,7 @@ private:
     u64 prev_object{};
     u64 prev_extra{};
     s64 prev_since_ms{};
+    DescribeFn prev_describe{};
     char prev_name[32]{};
 };
 
@@ -49,5 +56,7 @@ void NoteModule(std::string_view name, u64 base, u64 size);
 void NoteFlip();
 void NoteSubmit();
 void NoteSubmitDone();
+/// A GPU interrupt was raised (the number is Platform::InterruptId).
+void NoteInterrupt(u32 irq);
 
 } // namespace Core::Stall
