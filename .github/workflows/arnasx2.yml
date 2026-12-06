@@ -63,7 +63,7 @@ jobs:
         "CLANG_CL=$((Join-Path $bin 'clang-cl.exe') -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
     - name: Configure CMake
-      run: cmake --fresh -G Ninja -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER="$env:CLANG_CL" -DCMAKE_CXX_COMPILER="$env:CLANG_CL" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      run: cmake --fresh -G Ninja -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER="$env:CLANG_CL" -DCMAKE_CXX_COMPILER="$env:CLANG_CL" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /MAP:shadPS4.map"
 
     - name: Build
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $env:NUMBER_OF_PROCESSORS
@@ -73,6 +73,15 @@ jobs:
       with:
         name: shadps4-win64-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: ${{github.workspace}}/build/shadPS4.exe
+
+    # ArnaSX2: the link map turns the "emulator+0x..." addresses of a freeze report into function
+    # names. It is kept with the build, not shipped.
+    - name: Upload link map
+      uses: actions/upload-artifact@v7
+      with:
+        name: linkmap-win64-${{ needs.get-info.outputs.shorthash }}
+        path: ${{github.workspace}}/build/shadPS4.map
+        if-no-files-found: warn
 
   linux-sdl:
     runs-on: ubuntu-24.04
@@ -141,6 +150,9 @@ jobs:
         (cd "$win" && zip -qr ../../shadps4-win64-sdl-arnasx2.zip .)
         chmod +x "$lin"/*.AppImage
         (cd "$lin" && zip -qr ../../shadps4-linux-sdl-arnasx2.zip .)
+        if ls linkmap-win64-*/shadPS4.map >/dev/null 2>&1; then
+          cp linkmap-win64-*/shadPS4.map ../shadps4-win64-sdl-arnasx2.map
+        fi
         ls -la ..
     - name: Publish "arnasx2-latest"
       env:
@@ -148,5 +160,7 @@ jobs:
       run: |
         notes="shadPS4 (main) with ArnaSX2 fixes, commit ${{ needs.get-info.outputs.shorthash }} (${{ needs.get-info.outputs.date }}). Source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/arnasx2"
         gh release delete arnasx2-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-        gh release create arnasx2-latest shadps4-win64-sdl-arnasx2.zip shadps4-linux-sdl-arnasx2.zip \
+        assets="shadps4-win64-sdl-arnasx2.zip shadps4-linux-sdl-arnasx2.zip"
+        if [ -f shadps4-win64-sdl-arnasx2.map ]; then assets="$assets shadps4-win64-sdl-arnasx2.map"; fi
+        gh release create arnasx2-latest $assets \
           --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "shadPS4 for ArnaSX2" --notes "$notes" --prerelease

@@ -315,7 +315,9 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     }
     case SIGUSR1:
         if (thread) {
-            thread->DispatchPendingSignals(info_p, context_p);
+            // ArnaSX2: also take signals that were raised while the handler was running.
+            while (thread->DispatchPendingSignals(info_p, context_p)) {
+            }
         }
         break;
     default:

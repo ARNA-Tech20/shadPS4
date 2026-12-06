@@ -20,6 +20,7 @@
 #include "core/memory/address_space.h"
 #include "core/memory/kernel.h"
 #include "core/platform.h"
+#include "core/stall_report.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -86,6 +87,7 @@ static void ResetSubmissionLock(Platform::InterruptId irq) {
 
 static void WaitGpuIdle() {
     HLE_TRACE;
+    Core::Stall::WaitScope stall{"a command buffer submit (waiting for the GPU to be idle)"};
     std::unique_lock lock{m_wait_idle};
     cv_lock.wait(lock, [] { return submission_lock == 0; });
 }

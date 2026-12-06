@@ -83,6 +83,7 @@ static s32 PthreadSemWait(PthreadSem* sem, const OrbisKernelTimespec* abstime, u
         ASSERT_MSG(g_curthread != nullptr, "POSIX semaphore wait requires a guest pthread");
         PthreadTestCancel();
         Pthread* curthread = g_curthread;
+        Core::Stall::WaitScope stall{"sem_wait", reinterpret_cast<u64>(sem)};
 
         bool cancel_before_wait = false;
         {
@@ -175,6 +176,7 @@ public:
         const auto it = AddWaiter(&waiter);
 
         // Perform the wait.
+        Core::Stall::WaitScope stall{"sceKernelWaitSema", reinterpret_cast<u64>(this), 0, name};
         const s32 result = waiter.Wait(lk, timeout);
         if (result == ORBIS_KERNEL_ERROR_ETIMEDOUT) {
             wait_list.erase(it);

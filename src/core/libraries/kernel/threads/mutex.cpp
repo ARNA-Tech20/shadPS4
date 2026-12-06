@@ -236,11 +236,20 @@ s32 PthreadMutex::Lock(const OrbisKernelTimespec* abstime, u64 usec) {
 
     s32 ret = 0;
     if (abstime == nullptr) {
-        m_lock.lock();
+        // ArnaSX2: only a lock that has to wait is noted for the freeze report.
+        if (!m_lock.try_lock()) {
+            Core::Stall::WaitScope stall{
+                "pthread_mutex_lock", reinterpret_cast<u64>(this),
+                reinterpret_cast<u64>(m_owner.load(std::memory_order_relaxed))};
+            m_lock.lock();
+        }
     } else if (abstime != THR_RELTIME && (abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000))
         [[unlikely]] {
         ret = POSIX_EINVAL;
     } else {
+        Core::Stall::WaitScope stall{
+            "pthread_mutex_timedlock", reinterpret_cast<u64>(this),
+            reinterpret_cast<u64>(m_owner.load(std::memory_order_relaxed))};
         if (abstime == THR_RELTIME) {
             ret = m_lock.try_lock_for(std::chrono::microseconds(usec)) ? 0 : POSIX_ETIMEDOUT;
         } else {

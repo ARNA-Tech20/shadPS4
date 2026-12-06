@@ -14,6 +14,7 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
+#include "core/stall_report.h"
 
 #ifdef _WIN64
 #include <windows.h>
@@ -79,6 +80,8 @@ static s32 posix_nanosleep_impl(const OrbisKernelTimespec* rqtp, OrbisKernelTime
     }
     const auto duration = std::chrono::nanoseconds(rqtp->tv_sec * 1'000'000'000 + rqtp->tv_nsec);
     std::chrono::nanoseconds remain;
+    Core::Stall::WaitScope stall{"a sleep (microseconds)",
+                                 static_cast<u64>(duration.count() / 1000)};
     const auto uninterrupted = Common::AccurateSleep(duration, &remain, interruptible);
     if (rmtp) {
         rmtp->tv_sec = remain.count() / 1'000'000'000;

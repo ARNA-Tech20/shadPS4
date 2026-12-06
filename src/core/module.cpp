@@ -15,6 +15,7 @@
 #include "core/loader/dwarf.h"
 #include "core/memory/kernel.h"
 #include "core/module.h"
+#include "core/stall_report.h"
 #include "core/tls.h"
 
 namespace Core {
@@ -117,6 +118,7 @@ Module::Module(Core::MemoryManager* memory_, const std::filesystem::path& file_,
     elf.Open(std::move(handle));
     if (elf.IsElfFile()) {
         LoadModuleToMemory(max_tls_index, is_dynamic);
+        Core::Stall::NoteModule(name, base_virtual_addr, aligned_base_size);
         LoadDynamicInfo();
         LoadSymbols();
     }

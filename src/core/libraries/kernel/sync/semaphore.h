@@ -56,6 +56,18 @@ public:
 #endif
     }
 
+    /// ArnaSX2: like release(), but a permit that does not fit is dropped instead of being an
+    /// error. Used for wake-ups that only ask the sleeper to look again.
+    void release_extra() {
+#ifdef _WIN64
+        ReleaseSemaphore(sem, 1, nullptr);
+#elif defined(__APPLE__)
+        dispatch_semaphore_signal(sem);
+#else
+        sem.release();
+#endif
+    }
+
     void acquire() {
 #ifdef _WIN64
         for (;;) {

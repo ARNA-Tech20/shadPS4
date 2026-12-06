@@ -1073,6 +1073,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/platform.h
          src/core/signals.cpp
          src/core/signals.h
+         src/core/stall_report.cpp
+         src/core/stall_report.h
          src/core/thread.cpp
          src/core/thread.h
          src/core/tls.cpp

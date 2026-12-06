@@ -50,6 +50,7 @@ void PS4_SYSV_ABI _sceKernelSetThreadDtors(ThreadDtor dtor) {
 
 static void ExitThread() {
     Pthread* curthread = g_curthread;
+    Core::Stall::UnregisterCurrentThread();
 
     /* Check if there is thread specific data: */
     if (curthread->specific != nullptr) {
@@ -175,6 +176,8 @@ static int JoinThread(PthreadT pthread, void** thread_return, const OrbisKernelT
     curthread->CancelPoint() = true;
     PthreadTestCancel();
 
+    Core::Stall::WaitScope stall{"pthread_join", reinterpret_cast<u64>(pthread),
+                                 reinterpret_cast<u64>(pthread)};
     std::unique_lock wait_lock{pthread->GetHostContext()->join_wait_mutex};
     const auto finished_or_cancelled = [&] {
         return pthread->tid.load(std::memory_order_acquire) == TidTerminated ||
@@ -270,6 +273,7 @@ static void* RunThread(void* arg) {
     auto* curthread = static_cast<Pthread*>(arg);
     g_curthread = curthread;
     g_curhostthread = curthread->GetHostContext();
+    Core::Stall::RegisterCurrentThread(curthread, curthread->GetName());
     Common::SetCurrentThreadName(curthread->GetName().c_str());
     DebugState.AddCurrentThreadToGuestList();
     Core::InitializeTLS();
@@ -982,7 +986,11 @@ static void ExceptionHandler(void*, void*, void*, PCONTEXT ctx) {
         ._si_code = POSIX_SI_LWP,
         ._si_addr = (void*)u.uc_mcontext.mc_rip,
     };
-    g_curthread->DispatchPendingSignals(&i, &u);
+    // ArnaSX2: a signal raised while its own handler was still running is blocked, so nothing
+    // wakes the thread for it. Take it now that the handler has returned; otherwise it is lost
+    // and whoever raised it (a garbage collector stopping the world) waits forever.
+    while (g_curthread->DispatchPendingSignals(&i, &u)) {
+    }
 }
 #endif
 
@@ -1049,6 +1057,10 @@ bool Pthread::DispatchSignal(s32 sig, Siginfo* info, Ucontext* context) {
         return false;
     }
 
+    // ArnaSX2: see HostThreadContext::wake_sleep_depth.
+    auto* const host_ctx = GetHostContext();
+    const bool was_asleep = host_ctx != nullptr && host_ctx->wake_sleep_depth > 0;
+
     // the handler is allowed to change the installed action so a copy is needed
     const auto action = PosixActions[sig - 1];
 
@@ -1102,6 +1114,11 @@ bool Pthread::DispatchSignal(s32 sig, Siginfo* info, Ucontext* context) {
     }
 
     SetGuestSigmask(old_mask);
+
+    if (was_asleep) {
+        // Every user of Sleep() checks again why it slept, so one wake-up too many is harmless.
+        host_ctx->wake_sema.release_extra();
+    }
 
     if (in_sigsuspend.load(std::memory_order_acquire)) {
         SigsuspendInterrupted().store(true, std::memory_order_release);

@@ -18,6 +18,7 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
 #include "core/net/guest_net.h"
+#include "core/stall_report.h"
 
 namespace Libraries::Kernel {
 
@@ -198,6 +199,8 @@ int EqueueInternal::WaitForEvents(OrbisKernelEvent* ev, int num, const OrbisKern
         return m_closing ? -1 : GetTriggeredEvents(ev, num);
     }
     const auto micros = timo ? *timo : 0u;
+
+    Core::Stall::WaitScope stall{"sceKernelWaitEqueue", reinterpret_cast<u64>(this), 0, m_name};
 
     if (HasSmallTimer()) {
         // If a small timer is set, just wait for it to expire.

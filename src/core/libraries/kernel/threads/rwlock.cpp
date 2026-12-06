@@ -101,6 +101,8 @@ int PthreadRwlock::Rdlock(const OrbisKernelTimespec* abstime) {
         return POSIX_EINVAL;
     }
 
+    Core::Stall::WaitScope stall{"pthread_rwlock_rdlock", reinterpret_cast<u64>(this),
+                                 reinterpret_cast<u64>(owner)};
     // Note: On interruption an attempt to relock the mutex is made.
     if (abstime != nullptr) {
         if (!lock.try_lock_shared_until(abstime->TimePoint())) {
@@ -130,6 +132,8 @@ int PthreadRwlock::Wrlock(const OrbisKernelTimespec* abstime) {
         return POSIX_EINVAL;
     }
 
+    Core::Stall::WaitScope stall{"pthread_rwlock_wrlock", reinterpret_cast<u64>(this),
+                                 reinterpret_cast<u64>(owner)};
     // Note: On interruption an attempt to relock the mutex is made.
     if (abstime != nullptr) {
         if (!lock.try_lock_until(abstime->TimePoint())) {

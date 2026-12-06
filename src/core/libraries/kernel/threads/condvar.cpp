@@ -130,6 +130,8 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
 
     curthread->mutex_obj = mp;
     SleepqAdd(this, curthread);
+    Core::Stall::WaitScope stall{"pthread_cond_wait", reinterpret_cast<u64>(this),
+                                 reinterpret_cast<u64>(mp)};
 
     const bool is_reltime = abstime == THR_RELTIME;
     auto reltime_deadline = std::chrono::steady_clock::time_point{};

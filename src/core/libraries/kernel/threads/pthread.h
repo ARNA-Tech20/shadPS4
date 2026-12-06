@@ -17,6 +17,7 @@
 #include "core/libraries/kernel/sync/semaphore.h"
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/time.h"
+#include "core/stall_report.h"
 #include "core/thread.h"
 #include "core/tls.h"
 
@@ -355,6 +356,12 @@ struct HostThreadContext {
     OrbisKernelExceptionHandlerStack sigaltstack{};
     Mcontext suspended_context{};
     std::atomic_bool is_suspended_in_signal{false};
+
+    // ArnaSX2: how many Sleep() calls this thread is inside (only the thread itself touches it).
+    // A guest signal handler runs on top of whatever its thread was doing. If that was a sleep,
+    // the handler's own waits share wake_sema with it and can use up the wake-up meant for the
+    // sleep, so DispatchSignal wakes the thread once more afterwards.
+    int wake_sleep_depth{0};
 };
 
 extern thread_local HostThreadContext* g_curhostthread;
@@ -498,6 +505,7 @@ struct Pthread {
         if (auto* ctx = GetHostContext()) {
             ctx->name = n;
         }
+        Core::Stall::SetThreadName(this, n);
     }
 
     void Wake() {
@@ -599,6 +607,15 @@ struct Pthread {
         if (!ctx) {
             return false;
         }
+        struct SleepDepth {
+            explicit SleepDepth(HostThreadContext* c) : ctx{c} {
+                ++ctx->wake_sleep_depth;
+            }
+            ~SleepDepth() {
+                --ctx->wake_sleep_depth;
+            }
+            HostThreadContext* ctx;
+        } sleep_depth{ctx};
         if (abstime == THR_RELTIME) {
             constexpr u64 MaxUsec =
                 static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(

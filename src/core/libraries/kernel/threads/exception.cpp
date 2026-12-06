@@ -487,8 +487,16 @@ s32 PS4_SYSV_ABI posix_sigsuspend(const Sigset* sigmask) {
 
     thr->SetGuestSigmask(*sigmask);
 
-    while (!thr->SigsuspendInterrupted().load(std::memory_order_acquire)) {
-        thr->SignalSema().acquire();
+    // ArnaSX2: a signal that was waiting behind the old mask has no wake-up on its way.
+    if (thr->HasDeliverableSignal()) {
+        thr->WakeForSignal();
+    }
+
+    {
+        Core::Stall::WaitScope stall{"sigsuspend"};
+        while (!thr->SigsuspendInterrupted().load(std::memory_order_acquire)) {
+            thr->SignalSema().acquire();
+        }
     }
 
     thr->in_sigsuspend.store(false, std::memory_order_release);
@@ -517,6 +525,7 @@ s32 PS4_SYSV_ABI posix_sigwait(const Sigset* set, s32* sig) {
         posix_sigemptyset(&thread->SigwaitSet());
     };
 
+    Core::Stall::WaitScope stall{"sigwait"};
     while (true) {
         const s32 pending = thread->FindPendingSignal(*set);
 

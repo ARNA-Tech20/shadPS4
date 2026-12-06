@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/libs.h"
+#include "core/stall_report.h"
 #include "pthread.h"
 
 namespace Libraries::Kernel {
@@ -141,6 +142,9 @@ public:
         auto wake = [&] {
             return waiter.ready || waiter.canceled || waiter.deleted || waiter.timed_out;
         };
+
+        Core::Stall::WaitScope stall{"sceKernelWaitEventFlag", reinterpret_cast<u64>(this), bits,
+                                     m_name};
 
         if (infinite) {
             waiter.cv.wait(lock, wake);
