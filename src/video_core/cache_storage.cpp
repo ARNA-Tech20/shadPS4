@@ -137,6 +137,31 @@ void DataBase::Close() {
     LOG_INFO(Render, "Cache dumped");
 }
 
+void DataBase::Reset() {
+    if (!IsOpened()) {
+        return;
+    }
+
+    io_worker.request_stop();
+    io_worker.join();
+
+    if (EmulatorSettings.IsPipelineCacheArchived()) {
+        // Closes the file in both the reading and the writing mode.
+        mz_zip_end(&zip_ar);
+        ar_is_read_only = true;
+    }
+
+    opened = false;
+
+    std::error_code ec;
+    std::filesystem::remove_all(cache_path, ec);
+    if (ec) {
+        LOG_ERROR(Render, "Cannot delete the pipeline cache: {}", ec.message());
+    }
+
+    Open();
+}
+
 template <typename T>
 bool WriteVector(const BlobType type, std::filesystem::path&& path_, std::vector<T>&& v) {
     {

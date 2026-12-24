@@ -12,8 +12,8 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-// Also increment this one for a change in the generated SPIR-V: cached modules are used as they are.
-// ArnaSX changes the recompiler, so its numbers start at 1000 to stay apart from upstream's.
+// Also increment this one for a change in the generated SPIR-V: cached modules are used as they
+// are. ArnaSX changes the recompiler, so its numbers start at 1000 to stay apart from upstream's.
 static constexpr u32 ShaderBinaryVersion = 1001u;
 static constexpr u32 ShaderMetaVersion = 8u;
 static constexpr u32 PipelineKeyVersion = 5u;
@@ -310,32 +310,39 @@ void PipelineCache::WarmUp() {
 
     Storage::DataBase::Instance().Open();
 
-    // Check if cache is compatible
+    // The cache belongs to the device profile and the recompiler that filled it
+    const auto start_empty_cache = [this] {
+        std::vector<u8> data(sizeof(profile) + sizeof(u32));
+        std::memcpy(data.data(), &profile, sizeof(profile));
+        std::memcpy(data.data() + sizeof(profile), &Serialization::ShaderBinaryVersion,
+                    sizeof(u32));
+        Storage::DataBase::Instance().FinishPreload();
+        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
+                                           std::move(data));
+    };
+
     std::vector<u8> profile_data{};
     Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
     if (profile_data.empty()) {
-        Storage::DataBase::Instance().FinishPreload();
-
-        profile_data.resize(sizeof(profile));
-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
-                                           std::move(profile_data));
-        return;
-    }
-    if (profile_data.size() != sizeof(Shader::Profile)) {
-        LOG_WARNING(Render,
-                    "Pipeline cache profile has unexpected size ({} != {}). Ignoring the cache",
-                    profile_data.size(), sizeof(Shader::Profile));
-        Storage::DataBase::Instance().Close();
+        start_empty_cache();
         return;
     }
 
-    Shader::Profile cached_profile{};
-    std::memcpy(&cached_profile, profile_data.data(), sizeof(cached_profile));
-    if (cached_profile != profile) {
-        LOG_WARNING(Render,
-                    "Pipeline cache isn't compatible with current system. Ignoring the cache");
-        Storage::DataBase::Instance().Close();
+    bool compatible = profile_data.size() == sizeof(Shader::Profile) + sizeof(u32);
+    if (compatible) {
+        Shader::Profile cached_profile{};
+        std::memcpy(&cached_profile, profile_data.data(), sizeof(cached_profile));
+        u32 cached_version{};
+        std::memcpy(&cached_version, profile_data.data() + sizeof(cached_profile),
+                    sizeof(cached_version));
+        compatible =
+            cached_profile == profile && cached_version == Serialization::ShaderBinaryVersion;
+    }
+    if (!compatible) {
+        LOG_WARNING(Render, "Pipeline cache is from another system or emulator version. "
+                            "Starting an empty one");
+        Storage::DataBase::Instance().Reset();
+        start_empty_cache();
         return;
     }
 
