@@ -12,7 +12,9 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-static constexpr u32 ShaderBinaryVersion = 13u;
+// Also increment this one for a change in the generated SPIR-V: cached modules are used as they are.
+// ArnaSX changes the recompiler, so its numbers start at 1000 to stay apart from upstream's.
+static constexpr u32 ShaderBinaryVersion = 1001u;
 static constexpr u32 ShaderMetaVersion = 8u;
 static constexpr u32 PipelineKeyVersion = 5u;
 } // namespace Serialization
