@@ -34,6 +34,10 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_MUL_I32_I24(inst, true);
     case Opcode::V_MUL_U32_U24:
         return V_MUL_I32_I24(inst, false);
+    case Opcode::V_MUL_HI_I32_I24:
+        return V_MUL_HI_I32_I24(inst, true);
+    case Opcode::V_MUL_HI_U32_U24:
+        return V_MUL_HI_I32_I24(inst, false);
     case Opcode::V_MIN_LEGACY_F32:
         return V_MIN_F32(inst, true);
     case Opcode::V_MAX_LEGACY_F32:
@@ -85,6 +89,7 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
     case Opcode::V_ADD_I32:
         return V_ADD_I32(inst);
     case Opcode::V_SUB_I32:
+    case Opcode::V_SUB_CO_U32:
         return V_SUB_I32(inst);
     case Opcode::V_SUBREV_I32:
         return V_SUBREV_I32(inst);
@@ -96,6 +101,8 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_SUBBREV_U32(inst);
     case Opcode::V_LDEXP_F32:
         return V_LDEXP_F32(inst);
+    case Opcode::V_CVT_PKACCUM_U8_F32:
+        return V_CVT_PKACCUM_U8_F32(inst);
     case Opcode::V_CVT_PKNORM_U16_F32:
         return V_CVT_PKNORM_U16_F32(inst);
     case Opcode::V_CVT_PKNORM_I16_F32:
@@ -105,13 +112,17 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
     case Opcode::V_ADD_F16:
         return V_ADD_F16(inst);
     case Opcode::V_SUB_F16:
-        return V_SUB_F16(inst);
+        return V_SUB_F16(inst, false);
+    case Opcode::V_SUBREV_F16:
+        return V_SUB_F16(inst, true);
     case Opcode::V_MUL_F16:
         return V_MUL_F16(inst);
     case Opcode::V_MAX_F16:
         return V_MAX_F16(inst);
     case Opcode::V_MIN_F16:
         return V_MIN_F16(inst);
+    case Opcode::V_LDEXP_F16:
+        return V_LDEXP_F16(inst);
 
         // VOP1
     case Opcode::V_MOV_B32:
@@ -120,6 +131,8 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_READFIRSTLANE_B32(inst);
     case Opcode::V_CVT_I32_F64:
         return V_CVT_I32_F64(inst);
+    case Opcode::V_CVT_U32_F64:
+        return V_CVT_U32_F64(inst);
     case Opcode::V_CVT_F64_I32:
         return V_CVT_F64_I32(inst);
     case Opcode::V_CVT_F64_U32:
@@ -156,6 +169,10 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_CVT_F32_UBYTE(3, inst);
     case Opcode::V_TRUNC_F64:
         return V_TRUNC_F64(inst);
+    case Opcode::V_CEIL_F64:
+        return V_CEIL_F64(inst);
+    case Opcode::V_RNDNE_F64:
+        return V_RNDNE_F64(inst);
     case Opcode::V_FLOOR_F64:
         return V_FLOOR_F64(inst);
     case Opcode::V_FRACT_F32:
@@ -169,17 +186,31 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
     case Opcode::V_FLOOR_F32:
         return V_FLOOR_F32(inst);
     case Opcode::V_EXP_F32:
+    case Opcode::V_EXP_LEGACY_F32:
         return V_EXP_F32(inst);
     case Opcode::V_LOG_CLAMP_F32:
         return V_LOG_CLAMP_F32(inst);
     case Opcode::V_LOG_F32:
+    case Opcode::V_LOG_LEGACY_F32:
         return V_LOG_F32(inst);
     case Opcode::V_RCP_F32:
         return V_RCP_F32(inst);
     case Opcode::V_RCP_LEGACY_F32:
         return V_RCP_LEGACY_F32(inst);
     case Opcode::V_RCP_F64:
-        return V_RCP_F64(inst);
+        return V_RCP_F64(inst, false);
+    case Opcode::V_RCP_CLAMP_F64:
+        return V_RCP_F64(inst, true);
+    case Opcode::V_RSQ_F64:
+        return V_RSQ_F64(inst, false);
+    case Opcode::V_RSQ_CLAMP_F64:
+        return V_RSQ_F64(inst, true);
+    case Opcode::V_SQRT_F64:
+        return V_SQRT_F64(inst);
+    case Opcode::V_RCP_F16:
+        return V_RCP_F16(inst);
+    case Opcode::V_SQRT_F16:
+        return V_SQRT_F16(inst);
     case Opcode::V_RCP_IFLAG_F32:
         return V_RCP_F32(inst);
     case Opcode::V_RCP_CLAMP_F32:
@@ -411,7 +442,275 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_CMP_U64(ConditionOp::LG, false, true, inst);
 
     case Opcode::V_CMP_CLASS_F32:
-        return V_CMP_CLASS_F32(inst);
+        return V_CMP_CLASS_F32(inst, false);
+
+        // The remaining compares. The signalling ones only differ in raising exceptions.
+    case Opcode::V_CMP_O_F32:
+        return V_CMP_F32(ConditionOp::O, true, false, inst);
+    case Opcode::V_CMP_NLG_F32:
+        return V_CMP_F32(ConditionOp::EQ, false, false, inst);
+    case Opcode::V_CMP_TRU_F32:
+        return V_CMP_F32(ConditionOp::TRU, true, false, inst);
+    case Opcode::V_CMPX_O_F32:
+        return V_CMP_F32(ConditionOp::O, true, true, inst);
+    case Opcode::V_CMPX_U_F32:
+        return V_CMP_F32(ConditionOp::U, true, true, inst);
+    case Opcode::V_CMPX_TRU_F32:
+        return V_CMP_F32(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMP_O_F64:
+        return V_CMP_F64(ConditionOp::O, true, false, inst);
+    case Opcode::V_CMP_NLG_F64:
+        return V_CMP_F64(ConditionOp::EQ, false, false, inst);
+    case Opcode::V_CMP_TRU_F64:
+        return V_CMP_F64(ConditionOp::TRU, true, false, inst);
+    case Opcode::V_CMPX_F_F64:
+        return V_CMP_F64(ConditionOp::F, true, true, inst);
+    case Opcode::V_CMPX_LT_F64:
+        return V_CMP_F64(ConditionOp::LT, true, true, inst);
+    case Opcode::V_CMPX_EQ_F64:
+        return V_CMP_F64(ConditionOp::EQ, true, true, inst);
+    case Opcode::V_CMPX_LE_F64:
+        return V_CMP_F64(ConditionOp::LE, true, true, inst);
+    case Opcode::V_CMPX_GT_F64:
+        return V_CMP_F64(ConditionOp::GT, true, true, inst);
+    case Opcode::V_CMPX_LG_F64:
+        return V_CMP_F64(ConditionOp::LG, true, true, inst);
+    case Opcode::V_CMPX_GE_F64:
+        return V_CMP_F64(ConditionOp::GE, true, true, inst);
+    case Opcode::V_CMPX_O_F64:
+        return V_CMP_F64(ConditionOp::O, true, true, inst);
+    case Opcode::V_CMPX_U_F64:
+        return V_CMP_F64(ConditionOp::U, true, true, inst);
+    case Opcode::V_CMPX_NGE_F64:
+        return V_CMP_F64(ConditionOp::LT, false, true, inst);
+    case Opcode::V_CMPX_NLG_F64:
+        return V_CMP_F64(ConditionOp::EQ, false, true, inst);
+    case Opcode::V_CMPX_NGT_F64:
+        return V_CMP_F64(ConditionOp::LE, false, true, inst);
+    case Opcode::V_CMPX_NLE_F64:
+        return V_CMP_F64(ConditionOp::GT, false, true, inst);
+    case Opcode::V_CMPX_NEQ_F64:
+        return V_CMP_F64(ConditionOp::LG, false, true, inst);
+    case Opcode::V_CMPX_NLT_F64:
+        return V_CMP_F64(ConditionOp::GE, false, true, inst);
+    case Opcode::V_CMPX_TRU_F64:
+        return V_CMP_F64(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMPS_F_F32:
+        return V_CMP_F32(ConditionOp::F, true, false, inst);
+    case Opcode::V_CMPS_LT_F32:
+        return V_CMP_F32(ConditionOp::LT, true, false, inst);
+    case Opcode::V_CMPS_EQ_F32:
+        return V_CMP_F32(ConditionOp::EQ, true, false, inst);
+    case Opcode::V_CMPS_LE_F32:
+        return V_CMP_F32(ConditionOp::LE, true, false, inst);
+    case Opcode::V_CMPS_GT_F32:
+        return V_CMP_F32(ConditionOp::GT, true, false, inst);
+    case Opcode::V_CMPS_LG_F32:
+        return V_CMP_F32(ConditionOp::LG, true, false, inst);
+    case Opcode::V_CMPS_GE_F32:
+        return V_CMP_F32(ConditionOp::GE, true, false, inst);
+    case Opcode::V_CMPS_O_F32:
+        return V_CMP_F32(ConditionOp::O, true, false, inst);
+    case Opcode::V_CMPS_U_F32:
+        return V_CMP_F32(ConditionOp::U, true, false, inst);
+    case Opcode::V_CMPS_NGE_F32:
+        return V_CMP_F32(ConditionOp::LT, false, false, inst);
+    case Opcode::V_CMPS_NLG_F32:
+        return V_CMP_F32(ConditionOp::EQ, false, false, inst);
+    case Opcode::V_CMPS_NGT_F32:
+        return V_CMP_F32(ConditionOp::LE, false, false, inst);
+    case Opcode::V_CMPS_NLE_F32:
+        return V_CMP_F32(ConditionOp::GT, false, false, inst);
+    case Opcode::V_CMPS_NEQ_F32:
+        return V_CMP_F32(ConditionOp::LG, false, false, inst);
+    case Opcode::V_CMPS_NLT_F32:
+        return V_CMP_F32(ConditionOp::GE, false, false, inst);
+    case Opcode::V_CMPS_TRU_F32:
+        return V_CMP_F32(ConditionOp::TRU, true, false, inst);
+    case Opcode::V_CMPSX_F_F32:
+        return V_CMP_F32(ConditionOp::F, true, true, inst);
+    case Opcode::V_CMPSX_LT_F32:
+        return V_CMP_F32(ConditionOp::LT, true, true, inst);
+    case Opcode::V_CMPSX_EQ_F32:
+        return V_CMP_F32(ConditionOp::EQ, true, true, inst);
+    case Opcode::V_CMPSX_LE_F32:
+        return V_CMP_F32(ConditionOp::LE, true, true, inst);
+    case Opcode::V_CMPSX_GT_F32:
+        return V_CMP_F32(ConditionOp::GT, true, true, inst);
+    case Opcode::V_CMPSX_LG_F32:
+        return V_CMP_F32(ConditionOp::LG, true, true, inst);
+    case Opcode::V_CMPSX_GE_F32:
+        return V_CMP_F32(ConditionOp::GE, true, true, inst);
+    case Opcode::V_CMPSX_O_F32:
+        return V_CMP_F32(ConditionOp::O, true, true, inst);
+    case Opcode::V_CMPSX_U_F32:
+        return V_CMP_F32(ConditionOp::U, true, true, inst);
+    case Opcode::V_CMPSX_NGE_F32:
+        return V_CMP_F32(ConditionOp::LT, false, true, inst);
+    case Opcode::V_CMPSX_NLG_F32:
+        return V_CMP_F32(ConditionOp::EQ, false, true, inst);
+    case Opcode::V_CMPSX_NGT_F32:
+        return V_CMP_F32(ConditionOp::LE, false, true, inst);
+    case Opcode::V_CMPSX_NLE_F32:
+        return V_CMP_F32(ConditionOp::GT, false, true, inst);
+    case Opcode::V_CMPSX_NEQ_F32:
+        return V_CMP_F32(ConditionOp::LG, false, true, inst);
+    case Opcode::V_CMPSX_NLT_F32:
+        return V_CMP_F32(ConditionOp::GE, false, true, inst);
+    case Opcode::V_CMPSX_TRU_F32:
+        return V_CMP_F32(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMPS_F_F64:
+        return V_CMP_F64(ConditionOp::F, true, false, inst);
+    case Opcode::V_CMPS_LT_F64:
+        return V_CMP_F64(ConditionOp::LT, true, false, inst);
+    case Opcode::V_CMPS_EQ_F64:
+        return V_CMP_F64(ConditionOp::EQ, true, false, inst);
+    case Opcode::V_CMPS_LE_F64:
+        return V_CMP_F64(ConditionOp::LE, true, false, inst);
+    case Opcode::V_CMPS_GT_F64:
+        return V_CMP_F64(ConditionOp::GT, true, false, inst);
+    case Opcode::V_CMPS_LG_F64:
+        return V_CMP_F64(ConditionOp::LG, true, false, inst);
+    case Opcode::V_CMPS_GE_F64:
+        return V_CMP_F64(ConditionOp::GE, true, false, inst);
+    case Opcode::V_CMPS_O_F64:
+        return V_CMP_F64(ConditionOp::O, true, false, inst);
+    case Opcode::V_CMPS_U_F64:
+        return V_CMP_F64(ConditionOp::U, true, false, inst);
+    case Opcode::V_CMPS_NGE_F64:
+        return V_CMP_F64(ConditionOp::LT, false, false, inst);
+    case Opcode::V_CMPS_NLG_F64:
+        return V_CMP_F64(ConditionOp::EQ, false, false, inst);
+    case Opcode::V_CMPS_NGT_F64:
+        return V_CMP_F64(ConditionOp::LE, false, false, inst);
+    case Opcode::V_CMPS_NLE_F64:
+        return V_CMP_F64(ConditionOp::GT, false, false, inst);
+    case Opcode::V_CMPS_NEQ_F64:
+        return V_CMP_F64(ConditionOp::LG, false, false, inst);
+    case Opcode::V_CMPS_NLT_F64:
+        return V_CMP_F64(ConditionOp::GE, false, false, inst);
+    case Opcode::V_CMPS_TRU_F64:
+        return V_CMP_F64(ConditionOp::TRU, true, false, inst);
+    case Opcode::V_CMPSX_F_F64:
+        return V_CMP_F64(ConditionOp::F, true, true, inst);
+    case Opcode::V_CMPSX_LT_F64:
+        return V_CMP_F64(ConditionOp::LT, true, true, inst);
+    case Opcode::V_CMPSX_EQ_F64:
+        return V_CMP_F64(ConditionOp::EQ, true, true, inst);
+    case Opcode::V_CMPSX_LE_F64:
+        return V_CMP_F64(ConditionOp::LE, true, true, inst);
+    case Opcode::V_CMPSX_GT_F64:
+        return V_CMP_F64(ConditionOp::GT, true, true, inst);
+    case Opcode::V_CMPSX_LG_F64:
+        return V_CMP_F64(ConditionOp::LG, true, true, inst);
+    case Opcode::V_CMPSX_GE_F64:
+        return V_CMP_F64(ConditionOp::GE, true, true, inst);
+    case Opcode::V_CMPSX_O_F64:
+        return V_CMP_F64(ConditionOp::O, true, true, inst);
+    case Opcode::V_CMPSX_U_F64:
+        return V_CMP_F64(ConditionOp::U, true, true, inst);
+    case Opcode::V_CMPSX_NGE_F64:
+        return V_CMP_F64(ConditionOp::LT, false, true, inst);
+    case Opcode::V_CMPSX_NLG_F64:
+        return V_CMP_F64(ConditionOp::EQ, false, true, inst);
+    case Opcode::V_CMPSX_NGT_F64:
+        return V_CMP_F64(ConditionOp::LE, false, true, inst);
+    case Opcode::V_CMPSX_NLE_F64:
+        return V_CMP_F64(ConditionOp::GT, false, true, inst);
+    case Opcode::V_CMPSX_NEQ_F64:
+        return V_CMP_F64(ConditionOp::LG, false, true, inst);
+    case Opcode::V_CMPSX_NLT_F64:
+        return V_CMP_F64(ConditionOp::GE, false, true, inst);
+    case Opcode::V_CMPSX_TRU_F64:
+        return V_CMP_F64(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMP_F_I32:
+        return V_CMP_U32(ConditionOp::F, true, false, inst);
+    case Opcode::V_CMP_TRU_I32:
+        return V_CMP_U32(ConditionOp::TRU, true, false, inst);
+    case Opcode::V_CMP_LT_I16:
+        return V_CMP_U16(ConditionOp::LT, true, false, inst);
+    case Opcode::V_CMP_EQ_I16:
+        return V_CMP_U16(ConditionOp::EQ, true, false, inst);
+    case Opcode::V_CMP_LE_I16:
+        return V_CMP_U16(ConditionOp::LE, true, false, inst);
+    case Opcode::V_CMP_GT_I16:
+        return V_CMP_U16(ConditionOp::GT, true, false, inst);
+    case Opcode::V_CMP_NE_I16:
+        return V_CMP_U16(ConditionOp::LG, true, false, inst);
+    case Opcode::V_CMP_GE_I16:
+        return V_CMP_U16(ConditionOp::GE, true, false, inst);
+    case Opcode::V_CMPX_F_I32:
+        return V_CMP_U32(ConditionOp::F, true, true, inst);
+    case Opcode::V_CMPX_TRU_I32:
+        return V_CMP_U32(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMPX_CLASS_F32:
+        return V_CMP_CLASS_F32(inst, true);
+    case Opcode::V_CMP_CLASS_F64:
+        return V_CMP_CLASS_F64(inst, false);
+    case Opcode::V_CMP_LT_U16:
+        return V_CMP_U16(ConditionOp::LT, false, false, inst);
+    case Opcode::V_CMP_EQ_U16:
+        return V_CMP_U16(ConditionOp::EQ, false, false, inst);
+    case Opcode::V_CMP_LE_U16:
+        return V_CMP_U16(ConditionOp::LE, false, false, inst);
+    case Opcode::V_CMP_GT_U16:
+        return V_CMP_U16(ConditionOp::GT, false, false, inst);
+    case Opcode::V_CMP_NE_U16:
+        return V_CMP_U16(ConditionOp::LG, false, false, inst);
+    case Opcode::V_CMP_GE_U16:
+        return V_CMP_U16(ConditionOp::GE, false, false, inst);
+    case Opcode::V_CMPX_F_I64:
+        return V_CMP_U64(ConditionOp::F, true, true, inst);
+    case Opcode::V_CMPX_LT_I64:
+        return V_CMP_U64(ConditionOp::LT, true, true, inst);
+    case Opcode::V_CMPX_LE_I64:
+        return V_CMP_U64(ConditionOp::LE, true, true, inst);
+    case Opcode::V_CMPX_GT_I64:
+        return V_CMP_U64(ConditionOp::GT, true, true, inst);
+    case Opcode::V_CMPX_LG_I64:
+        return V_CMP_U64(ConditionOp::LG, true, true, inst);
+    case Opcode::V_CMPX_GE_I64:
+        return V_CMP_U64(ConditionOp::GE, true, true, inst);
+    case Opcode::V_CMPX_TRU_I64:
+        return V_CMP_U64(ConditionOp::TRU, true, true, inst);
+    case Opcode::V_CMPX_CLASS_F64:
+        return V_CMP_CLASS_F64(inst, true);
+    case Opcode::V_CMP_F_F16:
+        return V_CMP_F16(ConditionOp::F, true, false, inst);
+    case Opcode::V_CMP_LT_F16:
+        return V_CMP_F16(ConditionOp::LT, true, false, inst);
+    case Opcode::V_CMP_EQ_F16:
+        return V_CMP_F16(ConditionOp::EQ, true, false, inst);
+    case Opcode::V_CMP_LE_F16:
+        return V_CMP_F16(ConditionOp::LE, true, false, inst);
+    case Opcode::V_CMP_GT_F16:
+        return V_CMP_F16(ConditionOp::GT, true, false, inst);
+    case Opcode::V_CMP_LG_F16:
+        return V_CMP_F16(ConditionOp::LG, true, false, inst);
+    case Opcode::V_CMP_GE_F16:
+        return V_CMP_F16(ConditionOp::GE, true, false, inst);
+    case Opcode::V_CMP_O_F16:
+        return V_CMP_F16(ConditionOp::O, true, false, inst);
+    case Opcode::V_CMP_F_U64:
+        return V_CMP_U64(ConditionOp::F, false, false, inst);
+    case Opcode::V_CMP_LE_U64:
+        return V_CMP_U64(ConditionOp::LE, false, false, inst);
+    case Opcode::V_CMP_GE_U64:
+        return V_CMP_U64(ConditionOp::GE, false, false, inst);
+    case Opcode::V_CMP_TRU_U64:
+        return V_CMP_U64(ConditionOp::TRU, false, false, inst);
+    case Opcode::V_CMPX_F_U64:
+        return V_CMP_U64(ConditionOp::F, false, true, inst);
+    case Opcode::V_CMPX_LT_U64:
+        return V_CMP_U64(ConditionOp::LT, false, true, inst);
+    case Opcode::V_CMPX_LE_U64:
+        return V_CMP_U64(ConditionOp::LE, false, true, inst);
+    case Opcode::V_CMPX_GT_U64:
+        return V_CMP_U64(ConditionOp::GT, false, true, inst);
+    case Opcode::V_CMPX_GE_U64:
+        return V_CMP_U64(ConditionOp::GE, false, true, inst);
+    case Opcode::V_CMPX_TRU_U64:
+        return V_CMP_U64(ConditionOp::TRU, false, true, inst);
 
         // VOP3a
     case Opcode::V_MAD_LEGACY_F32:
@@ -458,8 +757,34 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_MED3_U32(true, inst);
     case Opcode::V_MED3_U32:
         return V_MED3_U32(false, inst);
+    case Opcode::V_LERP_U8:
+        return V_LERP_U8(inst);
+    case Opcode::V_MULLIT_F32:
+        return V_MULLIT_F32(inst);
+    case Opcode::V_SAD_U8:
+        return V_SAD(8, 0, false, inst);
+    case Opcode::V_SAD_HI_U8:
+        return V_SAD(8, 16, false, inst);
+    case Opcode::V_SAD_U16:
+        return V_SAD(16, 0, false, inst);
+    case Opcode::V_MSAD_U8:
+        return V_SAD(8, 0, true, inst);
     case Opcode::V_SAD_U32:
         return V_SAD_U32(inst);
+    case Opcode::V_DIV_SCALE_F32:
+        return V_DIV_SCALE_F32(inst);
+    case Opcode::V_DIV_SCALE_F64:
+        return V_DIV_SCALE_F64(inst);
+    case Opcode::V_DIV_FMAS_F32:
+        return V_FMA_F32(inst);
+    case Opcode::V_DIV_FMAS_F64:
+        return V_FMA_F64(inst);
+    case Opcode::V_DIV_FIXUP_F32:
+        return V_DIV_FIXUP_F32(inst);
+    case Opcode::V_DIV_FIXUP_F64:
+        return V_DIV_FIXUP_F64(inst);
+    case Opcode::V_LDEXP_F64:
+        return V_LDEXP_F64(inst);
     case Opcode::V_CVT_PK_U16_U32:
         return V_CVT_PK_U16_U32(inst);
     case Opcode::V_CVT_PK_I16_I32:
@@ -494,6 +819,17 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_MUL_HI_U32(true, inst);
     case Opcode::V_MAD_U64_U32:
         return V_MAD_U64_U32(inst);
+    case Opcode::V_MAD_I64_I32:
+        return V_MAD_I64_I32(inst);
+    case Opcode::V_ADD_NC_U16:
+    case Opcode::V_ADD_NC_I16:
+        return V_ADD_U16(inst);
+    case Opcode::V_SUB_NC_I16:
+        return V_SUB_U16(inst);
+    case Opcode::V_MAD_I16:
+        return V_MAD_U16(inst);
+    case Opcode::V_MAD_F16:
+        return V_MAD_F16(inst);
     case Opcode::V_LSHRREV_B16:
         return V_LSHRREV_B16(inst);
     case Opcode::V_ASHRREV_I16:
@@ -532,7 +868,10 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_PK_LSHRREV_B16(inst);
     case Opcode::V_PK_LSHLREV_B16:
         return V_PK_LSHLREV_B16(inst);
+    case Opcode::V_PK_ASHRREV_I16:
+        return V_PK_ASHRREV_I16(inst);
     case Opcode::V_PK_MAD_U16:
+    case Opcode::V_PK_MAD_I16: // The low 16 bits do not depend on the sign.
         return V_PK_MAD_U16(inst);
     case Opcode::V_PK_ADD_U16:
         return V_PK_ADD_U16(inst);
@@ -542,6 +881,10 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_PK_MAX_U16(inst);
     case Opcode::V_PK_MIN_U16:
         return V_PK_MIN_U16(inst);
+    case Opcode::V_PK_MAX_I16:
+        return V_PK_MAX_I16(inst);
+    case Opcode::V_PK_MIN_I16:
+        return V_PK_MIN_I16(inst);
     case Opcode::V_PK_FMA_F16:
         return V_PK_FMA_F16(inst);
     case Opcode::V_PK_ADD_F16:
@@ -632,6 +975,14 @@ void Translator::V_MUL_I32_I24(const GcnInst& inst, bool is_signed) {
     const IR::U32 src1{
         ir.BitFieldExtract(GetSrc(inst.src[1]), ir.Imm32(0), ir.Imm32(24), is_signed)};
     SetDst(inst.dst[0], ir.IMul(src0, src1));
+}
+
+void Translator::V_MUL_HI_I32_I24(const GcnInst& inst, bool is_signed) {
+    const IR::U32 src0{
+        ir.BitFieldExtract(GetSrc(inst.src[0]), ir.Imm32(0), ir.Imm32(24), is_signed)};
+    const IR::U32 src1{
+        ir.BitFieldExtract(GetSrc(inst.src[1]), ir.Imm32(0), ir.Imm32(24), is_signed)};
+    SetDst(inst.dst[0], ir.IMulHi(src0, src1, is_signed));
 }
 
 void Translator::V_MIN_F32(const GcnInst& inst, bool is_legacy) {
@@ -833,7 +1184,11 @@ void Translator::V_SUBBREV_U32(const GcnInst& inst) {
 
 void Translator::V_LDEXP_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::U32 src1{GetSrc(inst.src[1])};
+    IR::U32 src1{GetSrc(inst.src[1])};
+    if (!src1.IsImmediate()) {
+        // Exponents this large always overflow or underflow, but the host does not define them.
+        src1 = ir.IMax(ir.IMin(src1, ir.Imm32(300), true), ir.Imm32(-300), true);
+    }
     SetDst(inst.dst[0], ir.FPLdexp(src0, src1));
 }
 
@@ -849,9 +1204,24 @@ void Translator::V_CVT_PKNORM_I16_F32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.Pack2x16(AmdGpu::NumberFormat::Snorm, vec_f32));
 }
 
+IR::F32 Translator::RoundToF16TowardsZero(const IR::F32& value) {
+    // The host rounds half float packing to nearest, which turns finite values above 65504 into
+    // infinity. Dropping the mantissa bits a half float does not have rounds towards zero instead.
+    const IR::U32 bits{ir.BitCast<IR::U32>(value)};
+    const IR::U32 sign{ir.BitwiseAnd(bits, ir.Imm32(0x80000000u))};
+    const IR::U32 magnitude{ir.BitwiseAnd(bits, ir.Imm32(0x7FFFE000u))};
+    const IR::U32 finite{ir.UMin(magnitude, ir.Imm32(0x477FE000u))};
+    const IR::U1 is_finite{ir.ILessThan(magnitude, ir.Imm32(0x7F800000u), false)};
+    // Infinity and NaN are kept as they are.
+    const IR::U32 special{ir.BitwiseAnd(bits, ir.Imm32(0x7FFFFFFFu))};
+    return ir.BitCast<IR::F32>(
+        IR::U32{ir.BitwiseOr(sign, IR::U32{ir.Select(is_finite, finite, special)})});
+}
+
 void Translator::V_CVT_PKRTZ_F16_F32(const GcnInst& inst) {
     const IR::Value vec_f32 =
-        ir.CompositeConstruct(GetSrc<IR::F32>(inst.src[0]), GetSrc<IR::F32>(inst.src[1]));
+        ir.CompositeConstruct(RoundToF16TowardsZero(GetSrc<IR::F32>(inst.src[0])),
+                              RoundToF16TowardsZero(GetSrc<IR::F32>(inst.src[1])));
     SetDst(inst.dst[0], ir.Pack2x16(AmdGpu::NumberFormat::Float, vec_f32));
 }
 
@@ -864,11 +1234,11 @@ void Translator::V_ADD_F16(const GcnInst& inst) {
     SetDst16(inst.dst[0], result);
 }
 
-void Translator::V_SUB_F16(const GcnInst& inst) {
+void Translator::V_SUB_F16(const GcnInst& inst, bool reverse) {
     const auto src0 = GetSrc16<IR::F32>(inst.src[0]);
     const auto src1 = GetSrc16<IR::F32>(inst.src[1]);
 
-    const auto result = ir.FPSub(src0, src1);
+    const auto result = reverse ? ir.FPSub(src1, src0) : ir.FPSub(src0, src1);
 
     SetDst16(inst.dst[0], result);
 }
@@ -900,6 +1270,15 @@ void Translator::V_MIN_F16(const GcnInst& inst) {
     SetDst16(inst.dst[0], result);
 }
 
+void Translator::V_LDEXP_F16(const GcnInst& inst) {
+    const auto src0 = GetSrc16<IR::F32>(inst.src[0]);
+    const auto src1 = GetSrc16<IR::U32, true>(inst.src[1]);
+
+    const auto exponent = ir.IMax(ir.IMin(src1, ir.Imm32(64), true), ir.Imm32(-64), true);
+
+    SetDst16(inst.dst[0], ir.FPLdexp(src0, exponent));
+}
+
 // VOP1
 
 void Translator::V_MOV(const GcnInst& inst) {
@@ -909,6 +1288,11 @@ void Translator::V_MOV(const GcnInst& inst) {
 void Translator::V_CVT_I32_F64(const GcnInst& inst) {
     const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
     SetDst(inst.dst[0], ir.ConvertFToS(32, src0));
+}
+
+void Translator::V_CVT_U32_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    SetDst(inst.dst[0], ir.ConvertFToU(32, src0));
 }
 
 void Translator::V_CVT_F64_I32(const GcnInst& inst) {
@@ -984,11 +1368,15 @@ void Translator::V_CVT_FLR_I32_F32(const GcnInst& inst) {
 
 void Translator::V_CVT_OFF_F32_I4(const GcnInst& inst) {
     const IR::U32 src0{GetSrc(inst.src[0])};
-    ASSERT(src0.IsImmediate());
     static constexpr std::array IntToFloat = {
         0.0f,     0.0625f,  0.1250f,  0.1875f,  0.2500f,  0.3125f,  0.3750f,  0.4375f,
         -0.5000f, -0.4375f, -0.3750f, -0.3125f, -0.2500f, -0.1875f, -0.1250f, -0.0625f};
-    SetDst(inst.dst[0], ir.Imm32(IntToFloat[src0.U32() & 0xF]));
+    if (src0.IsImmediate()) {
+        SetDst(inst.dst[0], ir.Imm32(IntToFloat[src0.U32() & 0xF]));
+        return;
+    }
+    const IR::U32 value{ir.BitFieldExtract(src0, ir.Imm32(0), ir.Imm32(4), true)};
+    SetDst(inst.dst[0], ir.FPMul(IR::F32{ir.ConvertSToF(32, 32, value)}, ir.Imm32(IntToFloat[1])));
 }
 
 void Translator::V_CVT_F32_F64(const GcnInst& inst) {
@@ -1010,6 +1398,16 @@ void Translator::V_CVT_F32_UBYTE(u32 index, const GcnInst& inst) {
 void Translator::V_TRUNC_F64(const GcnInst& inst) {
     const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
     SetDst64(inst.dst[0], ir.FPTrunc(src0));
+}
+
+void Translator::V_CEIL_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    SetDst64(inst.dst[0], ir.FPCeil(src0));
+}
+
+void Translator::V_RNDNE_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    SetDst64(inst.dst[0], ir.FPRoundEven(src0));
 }
 
 void Translator::V_FLOOR_F64(const GcnInst& inst) {
@@ -1047,12 +1445,21 @@ void Translator::V_EXP_F32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.FPExp2(src0));
 }
 
+IR::F32 Translator::ClampInfinity(const IR::F32& value) {
+    // Only infinities are replaced. NaN has to pass through, which a clamp does not guarantee.
+    const IR::F32 max_val{ir.Imm32(std::numeric_limits<float>::max())};
+    const IR::F32 min_val{ir.Imm32(-std::numeric_limits<float>::max())};
+    const IR::F32 limit{ir.Select(ir.FPLessThan(value, ir.Imm32(0.0f)), min_val, max_val)};
+    return IR::F32{ir.Select(ir.FPIsInf(value), limit, value)};
+}
+
 void Translator::V_LOG_CLAMP_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
     const IR::F32 result{ir.FPLog2(src0)};
-    const IR::F32 max_val{ir.Imm32(std::numeric_limits<float>::max())};
-    const IR::F32 min_val{ir.Imm32(-std::numeric_limits<float>::max())};
-    SetDst(inst.dst[0], ir.FPClamp(result, min_val, max_val));
+    // The logarithm of zero is the only infinity that gets clamped.
+    const IR::U1 is_zero{ir.FPEqual(src0, ir.Imm32(0.0f))};
+    SetDst(inst.dst[0],
+           IR::F32{ir.Select(is_zero, ir.Imm32(-std::numeric_limits<float>::max()), result)});
 }
 
 void Translator::V_LOG_F32(const GcnInst& inst) {
@@ -1070,7 +1477,7 @@ void Translator::V_RCP_LEGACY_F32(const GcnInst& inst) {
     const auto result = ir.FPRecip(src0);
     const auto inf = ir.FPIsInf(result);
 
-    const auto raw_result = ir.ConvertFToU(32, result);
+    const auto raw_result = ir.BitCast<IR::U32>(IR::F32{result});
     const auto sign_bit = ir.ShiftRightLogical(raw_result, ir.Imm32(31u));
     const auto sign_bit_set = ir.INotEqual(sign_bit, ir.Imm32(0u));
     const IR::F32 inf_result{ir.Select(sign_bit_set, ir.Imm32(-0.0f), ir.Imm32(0.0f))};
@@ -1079,9 +1486,50 @@ void Translator::V_RCP_LEGACY_F32(const GcnInst& inst) {
     SetDst(inst.dst[0], val);
 }
 
-void Translator::V_RCP_F64(const GcnInst& inst) {
+IR::F64 Translator::SelectF64(const IR::U1& cond, const IR::F64& true_value,
+                              const IR::F64& false_value) {
+    const IR::Value lhs{ir.UnpackDouble2x32(true_value)};
+    const IR::Value rhs{ir.UnpackDouble2x32(false_value)};
+    const IR::U32 lo{ir.Select(cond, ir.CompositeExtract(lhs, 0), ir.CompositeExtract(rhs, 0))};
+    const IR::U32 hi{ir.Select(cond, ir.CompositeExtract(lhs, 1), ir.CompositeExtract(rhs, 1))};
+    return ir.PackDouble2x32(ir.CompositeConstruct(lo, hi));
+}
+
+IR::F64 Translator::ClampInfinity(const IR::F64& value) {
+    const IR::F64 max_val{ir.Imm64(std::numeric_limits<double>::max())};
+    const IR::F64 min_val{ir.Imm64(-std::numeric_limits<double>::max())};
+    const IR::F64 limit{SelectF64(ir.FPLessThan(value, ir.Imm64(0.0)), min_val, max_val)};
+    return SelectF64(ir.FPIsInf(value), limit, value);
+}
+
+void Translator::V_RCP_F64(const GcnInst& inst, bool clamp) {
     const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
-    SetDst64(inst.dst[0], ir.FPRecip(src0));
+    const IR::F64 result{ir.FPRecip(src0)};
+    SetDst64(inst.dst[0], clamp ? ClampInfinity(result) : result);
+}
+
+void Translator::V_RSQ_F64(const GcnInst& inst, bool clamp) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    const IR::F64 result{ir.FPRecipSqrt(src0)};
+    SetDst64(inst.dst[0], clamp ? ClampInfinity(result) : result);
+}
+
+void Translator::V_SQRT_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    const IR::F64 root{ir.FPMul(src0, ir.FPRecipSqrt(src0))};
+    // Zero and infinity are their own roots but would multiply to NaN.
+    const IR::U1 is_own_root{
+        ir.LogicalOr(ir.FPEqual(src0, ir.Imm64(0.0)),
+                     ir.FPEqual(src0, ir.Imm64(std::numeric_limits<double>::infinity())))};
+    SetDst64(inst.dst[0], SelectF64(is_own_root, src0, root));
+}
+
+void Translator::V_RCP_F16(const GcnInst& inst) {
+    SetDst16(inst.dst[0], IR::F32{ir.FPRecip(GetSrc16<IR::F32>(inst.src[0]))});
+}
+
+void Translator::V_SQRT_F16(const GcnInst& inst) {
+    SetDst16(inst.dst[0], ir.FPSqrt(GetSrc16<IR::F32>(inst.src[0])));
 }
 
 void Translator::V_RSQ_LEGACY_F32(const GcnInst& inst) {
@@ -1102,18 +1550,12 @@ void Translator::V_RSQ_F32(const GcnInst& inst) {
 
 void Translator::V_RCP_CLAMP_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::F32 result{ir.FPRecip(src0)};
-    const IR::F32 max_val{ir.Imm32(std::numeric_limits<float>::max())};
-    const IR::F32 min_val{ir.Imm32(-std::numeric_limits<float>::max())};
-    SetDst(inst.dst[0], ir.FPClamp(result, min_val, max_val));
+    SetDst(inst.dst[0], ClampInfinity(IR::F32{ir.FPRecip(src0)}));
 }
 
 void Translator::V_RSQ_CLAMP_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::F32 result{ir.FPRecipSqrt(src0)};
-    const IR::F32 max_val{ir.Imm32(std::numeric_limits<float>::max())};
-    const IR::F32 min_val{ir.Imm32(-std::numeric_limits<float>::max())};
-    SetDst(inst.dst[0], ir.FPClamp(result, min_val, max_val));
+    SetDst(inst.dst[0], ClampInfinity(IR::F32{ir.FPRecipSqrt(src0)}));
 }
 
 void Translator::V_SQRT_F32(const GcnInst& inst) {
@@ -1172,7 +1614,8 @@ void Translator::V_FFBH_I32(const GcnInst& inst) {
 
 void Translator::V_FREXP_EXP_I32_F64(const GcnInst& inst) {
     const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
-    SetDst(inst.dst[0], ir.FPFrexpExp(src0));
+    const IR::U1 is_special{ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsInf(src0))};
+    SetDst(inst.dst[0], IR::U32{ir.Select(is_special, ir.Imm32(0u), ir.FPFrexpExp(src0))});
 }
 
 void Translator::V_FREXP_MANT_F64(const GcnInst& inst) {
@@ -1187,7 +1630,8 @@ void Translator::V_FRACT_F64(const GcnInst& inst) {
 
 void Translator::V_FREXP_EXP_I32_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    SetDst(inst.dst[0], ir.FPFrexpExp(src0));
+    const IR::U1 is_special{ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsInf(src0))};
+    SetDst(inst.dst[0], IR::U32{ir.Select(is_special, ir.Imm32(0u), ir.FPFrexpExp(src0))});
 }
 
 void Translator::V_FREXP_MANT_F32(const GcnInst& inst) {
@@ -1224,31 +1668,59 @@ void Translator::V_MOVRELSD_B32(const GcnInst& inst) {
 
 // VOPC
 
-void Translator::V_CMP_F32(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst) {
-    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
-    const IR::U1 result = [&] {
-        switch (op) {
-        case ConditionOp::F:
-            return ir.Imm1(false);
-        case ConditionOp::EQ:
-            return ir.FPEqual(src0, src1, ordered);
-        case ConditionOp::LG:
-            return ir.FPNotEqual(src0, src1, ordered);
-        case ConditionOp::GT:
-            return ir.FPGreaterThan(src0, src1, ordered);
-        case ConditionOp::LT:
-            return ir.FPLessThan(src0, src1, ordered);
-        case ConditionOp::LE:
-            return ir.FPLessThanEqual(src0, src1, ordered);
-        case ConditionOp::GE:
-            return ir.FPGreaterThanEqual(src0, src1, ordered);
-        case ConditionOp::U:
-            return ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsNan(src1));
-        default:
-            UNREACHABLE();
-        }
-    }();
+IR::U1 Translator::CompareFloat(ConditionOp op, bool ordered, const IR::F32F64& src0,
+                                const IR::F32F64& src1) {
+    switch (op) {
+    case ConditionOp::F:
+        return ir.Imm1(false);
+    case ConditionOp::TRU:
+        return ir.Imm1(true);
+    case ConditionOp::EQ:
+        return ir.FPEqual(src0, src1, ordered);
+    case ConditionOp::LG:
+        return ir.FPNotEqual(src0, src1, ordered);
+    case ConditionOp::GT:
+        return ir.FPGreaterThan(src0, src1, ordered);
+    case ConditionOp::LT:
+        return ir.FPLessThan(src0, src1, ordered);
+    case ConditionOp::LE:
+        return ir.FPLessThanEqual(src0, src1, ordered);
+    case ConditionOp::GE:
+        return ir.FPGreaterThanEqual(src0, src1, ordered);
+    case ConditionOp::U:
+        return ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsNan(src1));
+    case ConditionOp::O:
+        return ir.LogicalNot(ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsNan(src1)));
+    default:
+        UNREACHABLE();
+    }
+}
+
+IR::U1 Translator::CompareInteger(ConditionOp op, bool is_signed, const IR::U32U64& src0,
+                                  const IR::U32U64& src1) {
+    switch (op) {
+    case ConditionOp::F:
+        return ir.Imm1(false);
+    case ConditionOp::TRU:
+        return ir.Imm1(true);
+    case ConditionOp::EQ:
+        return ir.IEqual(src0, src1);
+    case ConditionOp::LG:
+        return ir.INotEqual(src0, src1);
+    case ConditionOp::GT:
+        return ir.IGreaterThan(src0, src1, is_signed);
+    case ConditionOp::LT:
+        return ir.ILessThan(src0, src1, is_signed);
+    case ConditionOp::LE:
+        return ir.ILessThanEqual(src0, src1, is_signed);
+    case ConditionOp::GE:
+        return ir.IGreaterThanEqual(src0, src1, is_signed);
+    default:
+        UNREACHABLE();
+    }
+}
+
+void Translator::SetCompareResult(const IR::U1& result, bool set_exec, const GcnInst& inst) {
     if (set_exec) {
         // V_CMPX evaluates on active lanes only; hardware writes exec & result to both EXEC
         // and the VCC/SDST destination, zeroing inactive lanes' bits.
@@ -1257,134 +1729,62 @@ void Translator::V_CMP_F32(ConditionOp op, bool ordered, bool set_exec, const Gc
         SetDst64(inst.dst[1], ir.Ballot(masked));
         return;
     }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    // Same for the others, but EXEC stays.
+    SetDst64(inst.dst[1], ir.Ballot(IR::U1{ir.LogicalAnd(ir.GetExec(), result)}));
+}
+
+void Translator::V_CMP_F32(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst) {
+    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
+    const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
+    SetCompareResult(CompareFloat(op, ordered, src0, src1), set_exec, inst);
 }
 
 void Translator::V_CMP_F64(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst) {
     const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
     const IR::F64 src1{GetSrc64<IR::F64>(inst.src[1])};
-    const IR::U1 result = [&] {
-        switch (op) {
-        case ConditionOp::F:
-            return ir.Imm1(false);
-        case ConditionOp::EQ:
-            return ir.FPEqual(src0, src1, ordered);
-        case ConditionOp::LG:
-            return ir.FPNotEqual(src0, src1, ordered);
-        case ConditionOp::GT:
-            return ir.FPGreaterThan(src0, src1, ordered);
-        case ConditionOp::LT:
-            return ir.FPLessThan(src0, src1, ordered);
-        case ConditionOp::LE:
-            return ir.FPLessThanEqual(src0, src1, ordered);
-        case ConditionOp::GE:
-            return ir.FPGreaterThanEqual(src0, src1, ordered);
-        case ConditionOp::U:
-            return ir.LogicalOr(ir.FPIsNan(src0), ir.FPIsNan(src1));
-        default:
-            UNREACHABLE();
-        }
-    }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    SetCompareResult(CompareFloat(op, ordered, src0, src1), set_exec, inst);
 }
 
 void Translator::V_CMP_U32(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst) {
     const IR::U32 src0{GetSrc(inst.src[0])};
     const IR::U32 src1{GetSrc(inst.src[1])};
-    const IR::U1 result = [&] {
-        switch (op) {
-        case ConditionOp::F:
-            return ir.Imm1(false);
-        case ConditionOp::TRU:
-            return ir.Imm1(true);
-        case ConditionOp::EQ:
-            return ir.IEqual(src0, src1);
-        case ConditionOp::LG:
-            return ir.INotEqual(src0, src1);
-        case ConditionOp::GT:
-            return ir.IGreaterThan(src0, src1, is_signed);
-        case ConditionOp::LT:
-            return ir.ILessThan(src0, src1, is_signed);
-        case ConditionOp::LE:
-            return ir.ILessThanEqual(src0, src1, is_signed);
-        case ConditionOp::GE:
-            return ir.IGreaterThanEqual(src0, src1, is_signed);
-        default:
-            UNREACHABLE();
-        }
-    }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    SetCompareResult(CompareInteger(op, is_signed, src0, src1), set_exec, inst);
 }
 
 void Translator::V_CMP_U64(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst) {
     const IR::U64 src0{GetSrc64(inst.src[0])};
     const IR::U64 src1{GetSrc64(inst.src[1])};
-    const IR::U1 result = [&] {
-        switch (op) {
-        case ConditionOp::F:
-            return ir.Imm1(false);
-        case ConditionOp::TRU:
-            return ir.Imm1(true);
-        case ConditionOp::EQ:
-            return ir.IEqual(src0, src1);
-        case ConditionOp::LG:
-            return ir.INotEqual(src0, src1);
-        case ConditionOp::GT:
-            return ir.IGreaterThan(src0, src1, is_signed);
-        case ConditionOp::LT:
-            return ir.ILessThan(src0, src1, is_signed);
-        case ConditionOp::LE:
-            return ir.ILessThanEqual(src0, src1, is_signed);
-        case ConditionOp::GE:
-            return ir.IGreaterThanEqual(src0, src1, is_signed);
-        default:
-            UNREACHABLE();
-        }
-    }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    SetCompareResult(CompareInteger(op, is_signed, src0, src1), set_exec, inst);
 }
 
-void Translator::V_CMP_CLASS_F32(const GcnInst& inst) {
+void Translator::V_CMP_F16(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst) {
+    const IR::F32 src0{GetSrc16<IR::F32>(inst.src[0])};
+    const IR::F32 src1{GetSrc16<IR::F32>(inst.src[1])};
+    SetCompareResult(CompareFloat(op, ordered, src0, src1), set_exec, inst);
+}
+
+void Translator::V_CMP_U16(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst) {
+    const IR::U32 src0{is_signed ? GetSrc16<IR::U32, true>(inst.src[0])
+                                 : GetSrc16<IR::U32, false>(inst.src[0])};
+    const IR::U32 src1{is_signed ? GetSrc16<IR::U32, true>(inst.src[1])
+                                 : GetSrc16<IR::U32, false>(inst.src[1])};
+    SetCompareResult(CompareInteger(op, is_signed, src0, src1), set_exec, inst);
+}
+
+void Translator::V_CMP_CLASS_F32(const GcnInst& inst, bool set_exec) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
     const IR::U32 src1{GetSrc(inst.src[1])};
-    IR::U1 value;
-    if (src1.IsImmediate()) {
-        const auto class_mask = static_cast<IR::FloatClassFunc>(src1.U32());
-        if ((class_mask & IR::FloatClassFunc::NaN) == IR::FloatClassFunc::NaN) {
-            value = ir.FPIsNan(src0);
-        } else if ((class_mask & IR::FloatClassFunc::Infinity) == IR::FloatClassFunc::Infinity) {
-            value = ir.FPIsInf(src0);
-        } else if ((class_mask & IR::FloatClassFunc::Negative) == IR::FloatClassFunc::Negative) {
-            value = ir.FPLessThanEqual(src0, ir.Imm32(-0.f));
-        } else {
-            UNREACHABLE_MSG("Unsupported float class mask: {:#x}", static_cast<u32>(class_mask));
-        }
-    } else {
-        // We don't know the type yet, delay its resolution.
-        value = ir.FPCmpClass32(src0, src1);
-    }
-    SetDst64(inst.dst[1], ir.Ballot(value));
+    // The mask usually only becomes known after constant propagation, so pick the test later.
+    SetCompareResult(ir.FPCmpClass32(src0, src1), set_exec, inst);
+}
+
+void Translator::V_CMP_CLASS_F64(const GcnInst& inst, bool set_exec) {
+    const IR::Value bits{ir.UnpackUint2x32(GetSrc64(inst.src[0]))};
+    const IR::U32 lo{ir.CompositeExtract(bits, 0)};
+    const IR::U32 hi{ir.CompositeExtract(bits, 1)};
+    const IR::U1 result{
+        ir.FPTestClass(hi, ir.INotEqual(lo, ir.Imm32(0u)), 20, GetSrc(inst.src[1]))};
+    SetCompareResult(result, set_exec, inst);
 }
 
 // VOP3a
@@ -1441,17 +1841,26 @@ void Translator::V_CUBEMA_F32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.CubeFaceMajorAxis(x, y, z));
 }
 
+IR::U32 Translator::ExtractBits(const IR::U32& base, const IR::U32& offset, const IR::U32& count,
+                                bool is_signed) {
+    // Hardware cuts a field that reaches past bit 31 off there, SPIR-V leaves it undefined.
+    const IR::U32 bits_left{offset.IsImmediate() ? ir.Imm32(32 - offset.U32())
+                                                 : IR::U32{ir.ISub(ir.Imm32(32), offset)}};
+    const IR::U32 bits{count.IsImmediate() && bits_left.IsImmediate()
+                           ? ir.Imm32(std::min(count.U32(), bits_left.U32()))
+                           : ir.UMin(count, bits_left)};
+    return ir.BitFieldExtract(base, offset, bits, is_signed);
+}
+
 void Translator::V_BFE_U32(bool is_signed, const GcnInst& inst) {
+    const auto low_bits = [&](const IR::U32& value) {
+        return value.IsImmediate() ? ir.Imm32(value.U32() & 0x1F)
+                                   : IR::U32{ir.BitwiseAnd(value, ir.Imm32(0x1F))};
+    };
     const IR::U32 src0{GetSrc(inst.src[0])};
-    IR::U32 src1{GetSrc(inst.src[1])};
-    IR::U32 src2{GetSrc(inst.src[2])};
-    if (!src1.IsImmediate()) {
-        src1 = ir.BitwiseAnd(src1, ir.Imm32(0x1F));
-    }
-    if (!src2.IsImmediate()) {
-        src2 = ir.BitwiseAnd(src2, ir.Imm32(0x1F));
-    }
-    SetDst(inst.dst[0], ir.BitFieldExtract(src0, src1, src2, is_signed));
+    const IR::U32 src1{low_bits(GetSrc(inst.src[1]))};
+    const IR::U32 src2{low_bits(GetSrc(inst.src[2]))};
+    SetDst(inst.dst[0], ExtractBits(src0, src1, src2, is_signed));
 }
 
 void Translator::V_BFI_B32(const GcnInst& inst) {
@@ -1518,9 +1927,112 @@ void Translator::V_MED3_U32(bool is_signed, const GcnInst& inst) {
     SetDst(inst.dst[0], ir.IMedTri(src0, src1, src2, is_signed));
 }
 
-void Translator::V_SAD(const GcnInst& inst) {
-    const IR::U32 abs_diff = ir.IAbs(ir.ISub(GetSrc(inst.src[0]), GetSrc(inst.src[1])));
-    SetDst(inst.dst[0], ir.IAdd(abs_diff, GetSrc(inst.src[2])));
+void Translator::V_LERP_U8(const GcnInst& inst) {
+    // Average of the bytes of the first two sources, rounded up where the third has bit 0 set.
+    const IR::U32 src0{GetSrc(inst.src[0])};
+    const IR::U32 src1{GetSrc(inst.src[1])};
+    const IR::U32 src2{GetSrc(inst.src[2])};
+    const IR::U32 both{ir.BitwiseAnd(src0, src1)};
+    const IR::U32 either{ir.BitwiseXor(src0, src1)};
+    const IR::U32 half{
+        ir.BitwiseAnd(ir.ShiftRightLogical(either, ir.Imm32(1)), ir.Imm32(0x7F7F7F7Fu))};
+    const IR::U32 round{ir.BitwiseAnd(ir.BitwiseAnd(either, src2), ir.Imm32(0x01010101u))};
+    SetDst(inst.dst[0], ir.IAdd(ir.IAdd(both, half), round));
+}
+
+void Translator::V_MULLIT_F32(const GcnInst& inst) {
+    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
+    const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
+    const IR::F32 src2{GetSrc<IR::F32>(inst.src[2])};
+    const IR::F32 min_val{ir.Imm32(-std::numeric_limits<float>::max())};
+    const IR::U1 is_lit{
+        ir.LogicalAnd(ir.FPGreaterThan(src1, min_val), ir.FPGreaterThan(src2, ir.Imm32(0.0f)))};
+    SetDst(inst.dst[0], IR::F32{ir.Select(is_lit, LegacyMul(src0, src1), min_val)});
+}
+
+void Translator::V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& inst) {
+    const IR::U32 src0{GetSrc(inst.src[0])};
+    const IR::U32 src1{GetSrc(inst.src[1])};
+    const IR::U32 src2{GetSrc(inst.src[2])};
+    IR::U32 sum{ir.Imm32(0u)};
+    for (u32 offset = 0; offset < 32; offset += width) {
+        const IR::U32 lhs{ir.BitFieldExtract(src0, ir.Imm32(offset), ir.Imm32(width))};
+        const IR::U32 rhs{ir.BitFieldExtract(src1, ir.Imm32(offset), ir.Imm32(width))};
+        IR::U32 difference{ir.IAbs(IR::U32{ir.ISub(lhs, rhs)})};
+        if (masked) {
+            // Zero bytes of the reference do not count.
+            const IR::U32 zero{ir.Imm32(0u)};
+            difference = IR::U32{ir.Select(ir.IEqual(rhs, zero), zero, difference)};
+        }
+        sum = ir.IAdd(sum, difference);
+    }
+    if (result_shift != 0) {
+        sum = ir.ShiftLeftLogical(sum, ir.Imm32(result_shift));
+    }
+    SetDst(inst.dst[0], ir.IAdd(sum, src2));
+}
+
+void Translator::V_DIV_SCALE_F32(const GcnInst& inst) {
+    // The scaling only keeps the intermediate results of the division away from denormals and
+    // overflow. Pass the value on unscaled and tell V_DIV_FMAS that there is nothing to undo.
+    SetDst(inst.dst[0], GetSrc<IR::F32>(inst.src[0]));
+    SetDst64(inst.dst[1], ir.Imm64(u64(0)));
+}
+
+void Translator::V_DIV_SCALE_F64(const GcnInst& inst) {
+    SetDst64(inst.dst[0], GetSrc64<IR::F64>(inst.src[0]));
+    SetDst64(inst.dst[1], ir.Imm64(u64(0)));
+}
+
+void Translator::V_DIV_FIXUP_F32(const GcnInst& inst) {
+    const IR::F32 quotient{ir.FPAbs(GetSrc<IR::F32>(inst.src[0]))};
+    const IR::F32 denominator{GetSrc<IR::F32>(inst.src[1])};
+    const IR::F32 numerator{GetSrc<IR::F32>(inst.src[2])};
+    const IR::U1 is_negative{ir.ILessThan(
+        ir.BitwiseXor(ir.BitCast<IR::U32>(denominator), ir.BitCast<IR::U32>(numerator)),
+        ir.Imm32(0u), true)};
+    const IR::F32 signed_quotient{ir.Select(is_negative, ir.FPNeg(quotient), quotient)};
+    // A plain division has the right answer whenever one side is zero, infinite or NaN.
+    const auto is_special = [&](const IR::F32& value) {
+        return ir.LogicalOr(ir.FPEqual(value, ir.Imm32(0.0f)),
+                            ir.LogicalOr(ir.FPIsInf(value), ir.FPIsNan(value)));
+    };
+    const IR::U1 special{ir.LogicalOr(is_special(denominator), is_special(numerator))};
+    SetDst(inst.dst[0],
+           IR::F32{ir.Select(special, ir.FPDiv(numerator, denominator), signed_quotient)});
+}
+
+void Translator::V_DIV_FIXUP_F64(const GcnInst& inst) {
+    const IR::F64 quotient{ir.FPAbs(GetSrc64<IR::F64>(inst.src[0]))};
+    const IR::F64 denominator{GetSrc64<IR::F64>(inst.src[1])};
+    const IR::F64 numerator{GetSrc64<IR::F64>(inst.src[2])};
+    const auto high = [&](const IR::F64& value) {
+        return IR::U32{ir.CompositeExtract(ir.UnpackDouble2x32(value), 1)};
+    };
+    const IR::U1 is_negative{
+        ir.ILessThan(ir.BitwiseXor(high(denominator), high(numerator)), ir.Imm32(0u), true)};
+    const IR::F64 signed_quotient{SelectF64(is_negative, IR::F64{ir.FPNeg(quotient)}, quotient)};
+    const auto is_special = [&](const IR::F64& value) {
+        return ir.LogicalOr(ir.FPEqual(value, ir.Imm64(0.0)),
+                            ir.LogicalOr(ir.FPIsInf(value), ir.FPIsNan(value)));
+    };
+    const IR::U1 special{ir.LogicalOr(is_special(denominator), is_special(numerator))};
+    SetDst64(inst.dst[0],
+             SelectF64(special, IR::F64{ir.FPDiv(numerator, denominator)}, signed_quotient));
+}
+
+void Translator::V_LDEXP_F64(const GcnInst& inst) {
+    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+    // Scale in two steps, a single power of two cannot reach the whole range.
+    const IR::U32 exponent{
+        ir.IMax(ir.IMin(GetSrc(inst.src[1]), ir.Imm32(2046), true), ir.Imm32(-2044), true)};
+    const IR::U32 first{ir.ShiftRightArithmetic(exponent, ir.Imm32(1))};
+    const IR::U32 second{ir.ISub(exponent, first)};
+    const auto power_of_two = [&](const IR::U32& exp) {
+        const IR::U32 hi{ir.ShiftLeftLogical(ir.IAdd(exp, ir.Imm32(1023)), ir.Imm32(20))};
+        return ir.PackDouble2x32(ir.CompositeConstruct(ir.Imm32(0u), hi));
+    };
+    SetDst64(inst.dst[0], ir.FPMul(ir.FPMul(src0, power_of_two(first)), power_of_two(second)));
 }
 
 void Translator::V_SAD_U32(const GcnInst& inst) {
@@ -1541,29 +2053,40 @@ void Translator::V_SAD_U32(const GcnInst& inst) {
 }
 
 void Translator::V_CVT_PK_U16_U32(const GcnInst& inst) {
+    // Values that do not fit are saturated.
+    const auto saturate = [&](const IR::U32& value) {
+        return ir.BitCast<IR::F32>(ir.UMin(value, ir.Imm32(0xFFFFu)));
+    };
     const IR::Value vec_u32 =
-        ir.CompositeConstruct(ir.BitCast<IR::F32>(GetSrc<IR::U32>(inst.src[0])),
-                              ir.BitCast<IR::F32>(GetSrc<IR::U32>(inst.src[1])));
+        ir.CompositeConstruct(saturate(GetSrc(inst.src[0])), saturate(GetSrc(inst.src[1])));
     SetDst(inst.dst[0], ir.Pack2x16(AmdGpu::NumberFormat::Uint, vec_u32));
 }
 
 void Translator::V_CVT_PK_I16_I32(const GcnInst& inst) {
+    const auto saturate = [&](const IR::U32& value) {
+        return ir.BitCast<IR::F32>(
+            ir.IMax(ir.IMin(value, ir.Imm32(32767), true), ir.Imm32(-32768), true));
+    };
     const IR::Value vec_u32 =
-        ir.CompositeConstruct(ir.BitCast<IR::F32>(GetSrc<IR::U32>(inst.src[0])),
-                              ir.BitCast<IR::F32>(GetSrc<IR::U32>(inst.src[1])));
+        ir.CompositeConstruct(saturate(GetSrc(inst.src[0])), saturate(GetSrc(inst.src[1])));
     SetDst(inst.dst[0], ir.Pack2x16(AmdGpu::NumberFormat::Sint, vec_u32));
 }
 
-void Translator::V_CVT_PK_U8_F32(const GcnInst& inst) {
-    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::U32 src1{GetSrc(inst.src[1])};
-    const IR::U32 src2{GetSrc(inst.src[2])};
+void Translator::V_CVT_PKACCUM_U8_F32(const GcnInst& inst) {
+    PackU8(GetSrc<IR::F32>(inst.src[0]), GetSrc(inst.src[1]), GetSrc(inst.dst[0]), inst.dst[0]);
+}
 
+void Translator::V_CVT_PK_U8_F32(const GcnInst& inst) {
+    PackU8(GetSrc<IR::F32>(inst.src[0]), GetSrc(inst.src[1]), GetSrc(inst.src[2]), inst.dst[0]);
+}
+
+void Translator::PackU8(const IR::F32& src0, const IR::U32& src1, const IR::U32& src2,
+                        const InstOperand& dst) {
     const IR::F32 clamped{ir.FPClamp(ir.FPRoundEven(src0), ir.Imm32(0.0f), ir.Imm32(255.0f))};
     const IR::F32 value{ir.Select(ir.FPIsNan(src0), ir.Imm32(0.0f), clamped)};
     const IR::U32 value_uint{ir.ConvertFToU(32, value)};
     const IR::U32 offset{ir.ShiftLeftLogical(ir.BitwiseAnd(src1, ir.Imm32(3)), ir.Imm32(3))};
-    SetDst(inst.dst[0], ir.BitFieldInsert(src2, value_uint, offset, ir.Imm32(8)));
+    SetDst(dst, ir.BitFieldInsert(src2, value_uint, offset, ir.Imm32(8)));
 }
 
 void Translator::V_LSHL_B64(const GcnInst& inst) {
@@ -1650,11 +2173,54 @@ void Translator::V_MAD_U64_U32(const GcnInst& inst) {
     const IR::U1 less_src1 = ir.ILessThan(sum_result, src2, false);
     const IR::U1 did_overflow = ir.LogicalOr(less_src0, less_src1);
 
-    const auto unpacked = ir.UnpackUint2x32(ir.Ballot(did_overflow));
-    const IR::U32 lo{ir.CompositeExtract(unpacked, 0U)};
-    const IR::U32 hi{ir.CompositeExtract(unpacked, 1U)};
-    ir.SetVccLo(lo);
-    ir.SetVccHi(hi);
+    SetDst64(inst.dst[1], ir.Ballot(did_overflow));
+}
+
+void Translator::V_MAD_I64_I32(const GcnInst& inst) {
+    const IR::U32 src0{GetSrc(inst.src[0])};
+    const IR::U32 src1{GetSrc(inst.src[1])};
+    const IR::U64 src2{GetSrc64(inst.src[2])};
+
+    const IR::U32 lo{ir.IMul(src0, src1)};
+    const IR::U64 product{ir.PackUint2x32(ir.CompositeConstruct(lo, ir.IMulHi(src0, src1, true)))};
+    const IR::U64 result{ir.IAdd(product, src2)};
+    SetDst64(inst.dst[0], result);
+
+    // Signed overflow: both operands have the same sign and the result does not.
+    const IR::U64 zero{ir.Imm64(u64(0))};
+    const IR::U64 changed{ir.BitwiseAnd(IR::U64{ir.BitwiseXor(result, product)},
+                                        IR::U64{ir.BitwiseXor(result, src2)})};
+    SetDst64(inst.dst[1], ir.Ballot(ir.ILessThan(changed, zero, true)));
+}
+
+void Translator::V_ADD_U16(const GcnInst& inst) {
+    const auto src0 = GetSrc16<IR::U32>(inst.src[0]);
+    const auto src1 = GetSrc16<IR::U32>(inst.src[1]);
+
+    SetDst16(inst.dst[0], IR::U32{ir.IAdd(src0, src1)});
+}
+
+void Translator::V_SUB_U16(const GcnInst& inst) {
+    const auto src0 = GetSrc16<IR::U32>(inst.src[0]);
+    const auto src1 = GetSrc16<IR::U32>(inst.src[1]);
+
+    SetDst16(inst.dst[0], IR::U32{ir.ISub(src0, src1)});
+}
+
+void Translator::V_MAD_U16(const GcnInst& inst) {
+    const auto src0 = GetSrc16<IR::U32>(inst.src[0]);
+    const auto src1 = GetSrc16<IR::U32>(inst.src[1]);
+    const auto src2 = GetSrc16<IR::U32>(inst.src[2]);
+
+    SetDst16(inst.dst[0], IR::U32{ir.IAdd(ir.IMul(src0, src1), src2)});
+}
+
+void Translator::V_MAD_F16(const GcnInst& inst) {
+    const auto src0 = GetSrc16<IR::F32>(inst.src[0]);
+    const auto src1 = GetSrc16<IR::F32>(inst.src[1]);
+    const auto src2 = GetSrc16<IR::F32>(inst.src[2]);
+
+    SetDst16(inst.dst[0], IR::F32{ir.FPAdd(ir.FPMul(src0, src1), src2)});
 }
 
 void Translator::V_LSHLREV_B16(const GcnInst& inst) {
@@ -1780,8 +2346,10 @@ void Translator::V_PK_LSHLREV_B16(const GcnInst& inst) {
     const auto shift = GetSrcPk<IR::U32>(inst.src[0]);
     const auto src = GetSrcPk<IR::U32>(inst.src[1]);
 
-    const auto result_lo = ir.ShiftLeftLogical(src.first, shift.first);
-    const auto result_hi = ir.ShiftLeftLogical(src.second, shift.second);
+    const auto result_lo =
+        ir.ShiftLeftLogical(src.first, ir.BitwiseAnd(shift.first, ir.Imm32(0xF)));
+    const auto result_hi =
+        ir.ShiftLeftLogical(src.second, ir.BitwiseAnd(shift.second, ir.Imm32(0xF)));
 
     SetDstPk<IR::U32, false>(inst.dst[0], {result_lo, result_hi});
 }
@@ -1790,10 +2358,24 @@ void Translator::V_PK_LSHRREV_B16(const GcnInst& inst) {
     const auto shift = GetSrcPk<IR::U32>(inst.src[0]);
     const auto src = GetSrcPk<IR::U32>(inst.src[1]);
 
-    const auto result_lo = ir.ShiftRightLogical(src.first, shift.first);
-    const auto result_hi = ir.ShiftRightLogical(src.second, shift.second);
+    const auto result_lo =
+        ir.ShiftRightLogical(src.first, ir.BitwiseAnd(shift.first, ir.Imm32(0xF)));
+    const auto result_hi =
+        ir.ShiftRightLogical(src.second, ir.BitwiseAnd(shift.second, ir.Imm32(0xF)));
 
     SetDstPk<IR::U32, false>(inst.dst[0], {result_lo, result_hi});
+}
+
+void Translator::V_PK_ASHRREV_I16(const GcnInst& inst) {
+    const auto shift = GetSrcPk<IR::U32>(inst.src[0]);
+    const auto src = GetSrcPk<IR::U32, true>(inst.src[1]);
+
+    const auto result_lo =
+        ir.ShiftRightArithmetic(src.first, ir.BitwiseAnd(shift.first, ir.Imm32(0xF)));
+    const auto result_hi =
+        ir.ShiftRightArithmetic(src.second, ir.BitwiseAnd(shift.second, ir.Imm32(0xF)));
+
+    SetDstPk<IR::U32, true>(inst.dst[0], {result_lo, result_hi});
 }
 
 void Translator::V_PK_MAD_U16(const GcnInst& inst) {
@@ -1845,6 +2427,26 @@ void Translator::V_PK_MIN_U16(const GcnInst& inst) {
     const auto result_hi = ir.UMin(src0.second, src1.second);
 
     SetDstPk<IR::U32, false>(inst.dst[0], {result_lo, result_hi});
+}
+
+void Translator::V_PK_MAX_I16(const GcnInst& inst) {
+    const auto src0 = GetSrcPk<IR::U32, true>(inst.src[0]);
+    const auto src1 = GetSrcPk<IR::U32, true>(inst.src[1]);
+
+    const auto result_lo = ir.IMax(src0.first, src1.first, true);
+    const auto result_hi = ir.IMax(src0.second, src1.second, true);
+
+    SetDstPk<IR::U32, true>(inst.dst[0], {result_lo, result_hi});
+}
+
+void Translator::V_PK_MIN_I16(const GcnInst& inst) {
+    const auto src0 = GetSrcPk<IR::U32, true>(inst.src[0]);
+    const auto src1 = GetSrcPk<IR::U32, true>(inst.src[1]);
+
+    const auto result_lo = ir.IMin(src0.first, src1.first, true);
+    const auto result_hi = ir.IMin(src0.second, src1.second, true);
+
+    SetDstPk<IR::U32, true>(inst.dst[0], {result_lo, result_hi});
 }
 
 void Translator::V_PK_FMA_F16(const GcnInst& inst) {

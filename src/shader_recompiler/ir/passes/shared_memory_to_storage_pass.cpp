@@ -28,6 +28,9 @@ static bool IsSharedAccess(const IR::Inst& inst) {
     case IR::Opcode::SharedAtomicAnd32:
     case IR::Opcode::SharedAtomicOr32:
     case IR::Opcode::SharedAtomicXor32:
+    case IR::Opcode::SharedAtomicFMin32:
+    case IR::Opcode::SharedAtomicFMax32:
+    case IR::Opcode::SharedAtomicExchange32:
     case IR::Opcode::SharedAtomicIAdd64:
     case IR::Opcode::SharedAtomicISub64:
     case IR::Opcode::SharedAtomicSMin64:
@@ -47,7 +50,32 @@ static bool IsSharedAccess(const IR::Inst& inst) {
     }
 }
 
-IR::Type CalculateSharedMemoryTypes(IR::Program& program) {
+static u32 AccessSizeShift(const IR::Inst& inst) {
+    switch (inst.GetOpcode()) {
+    case IR::Opcode::LoadSharedU16:
+    case IR::Opcode::WriteSharedU16:
+        return 1;
+    case IR::Opcode::LoadSharedU64:
+    case IR::Opcode::WriteSharedU64:
+    case IR::Opcode::SharedAtomicIAdd64:
+    case IR::Opcode::SharedAtomicISub64:
+    case IR::Opcode::SharedAtomicSMin64:
+    case IR::Opcode::SharedAtomicUMin64:
+    case IR::Opcode::SharedAtomicSMax64:
+    case IR::Opcode::SharedAtomicUMax64:
+    case IR::Opcode::SharedAtomicInc64:
+    case IR::Opcode::SharedAtomicDec64:
+    case IR::Opcode::SharedAtomicAnd64:
+    case IR::Opcode::SharedAtomicOr64:
+    case IR::Opcode::SharedAtomicXor64:
+    case IR::Opcode::SharedAtomicCmpSwap64:
+        return 3;
+    default:
+        return 2;
+    }
+}
+
+IR::Type CalculateSharedMemoryTypes(IR::Program& program, const Profile& profile) {
     IR::Type used_types{IR::Type::Void};
     for (IR::Block* const block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
@@ -72,8 +100,14 @@ IR::Type CalculateSharedMemoryTypes(IR::Program& program) {
             case IR::Opcode::SharedAtomicAnd32:
             case IR::Opcode::SharedAtomicOr32:
             case IR::Opcode::SharedAtomicXor32:
+            case IR::Opcode::SharedAtomicExchange32:
             case IR::Opcode::SharedAtomicCmpSwap32:
                 used_types |= IR::Type::U32;
+                break;
+            case IR::Opcode::SharedAtomicFMin32:
+            case IR::Opcode::SharedAtomicFMax32:
+                used_types |=
+                    profile.supports_shared_fp32_atomic_min_max ? IR::Type::F32 : IR::Type::U32;
                 break;
             case IR::Opcode::LoadSharedU64:
             case IR::Opcode::WriteSharedU64:
@@ -111,7 +145,7 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
     //   * Requested shared memory size is too large for the host shared memory.
     //   * Workgroup explicit memory is not supported and multiple shared memory types are used.
     const u32 shared_memory_size = runtime_info.hw.cs.shared_memory_size;
-    const auto used_types = CalculateSharedMemoryTypes(program);
+    const auto used_types = CalculateSharedMemoryTypes(program, profile);
     if (used_types == IR::Type::Void || (shared_memory_size <= profile.max_shared_memory_size &&
                                          (profile.supports_workgroup_explicit_memory_layout ||
                                           std::popcount(static_cast<u32>(used_types)) == 1))) {
@@ -135,7 +169,9 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
             const IR::U32 handle = ir.Imm32(binding);
             const IR::U32 offset = ir.IMul(ir.GetAttributeU32(IR::Attribute::WorkgroupIndex),
                                            ir.Imm32(shared_memory_size));
-            const IR::U32 address = ir.IAdd(IR::U32{inst.Arg(0)}, offset);
+            // Shared memory is addressed in bytes, storage buffers in elements.
+            const IR::U32 address = ir.ShiftRightLogical(ir.IAdd(IR::U32{inst.Arg(0)}, offset),
+                                                         ir.Imm32(AccessSizeShift(inst)));
             switch (inst.GetOpcode()) {
             case IR::Opcode::SharedAtomicIAdd32:
             case IR::Opcode::SharedAtomicIAdd64:
@@ -168,10 +204,12 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
                 continue;
             }
             case IR::Opcode::SharedAtomicInc32:
-                inst.ReplaceUsesWithAndRemove(ir.BufferAtomicInc(handle, address, {}));
+            case IR::Opcode::SharedAtomicInc64:
+                inst.ReplaceUsesWithAndRemove(ir.BufferAtomicInc(handle, address, inst.Arg(1), {}));
                 continue;
             case IR::Opcode::SharedAtomicDec32:
-                inst.ReplaceUsesWithAndRemove(ir.BufferAtomicDec(handle, address, {}));
+            case IR::Opcode::SharedAtomicDec64:
+                inst.ReplaceUsesWithAndRemove(ir.BufferAtomicDec(handle, address, inst.Arg(1), {}));
                 continue;
             case IR::Opcode::SharedAtomicAnd32:
             case IR::Opcode::SharedAtomicAnd64:
@@ -184,6 +222,18 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
             case IR::Opcode::SharedAtomicXor32:
             case IR::Opcode::SharedAtomicXor64:
                 inst.ReplaceUsesWithAndRemove(ir.BufferAtomicXor(handle, address, inst.Arg(1), {}));
+                continue;
+            case IR::Opcode::SharedAtomicFMin32:
+                inst.ReplaceUsesWithAndRemove(
+                    ir.BufferAtomicFMin(handle, address, inst.Arg(1), {}));
+                continue;
+            case IR::Opcode::SharedAtomicFMax32:
+                inst.ReplaceUsesWithAndRemove(
+                    ir.BufferAtomicFMax(handle, address, inst.Arg(1), {}));
+                continue;
+            case IR::Opcode::SharedAtomicExchange32:
+                inst.ReplaceUsesWithAndRemove(
+                    ir.BufferAtomicSwap(handle, address, inst.Arg(1), {}));
                 continue;
             case IR::Opcode::SharedAtomicCmpSwap32:
             case IR::Opcode::SharedAtomicCmpSwap64:

@@ -31,6 +31,14 @@ IR::Type BufferDataType(const IR::Inst& inst, const Profile& profile) {
     case IR::Opcode::BufferAtomicSMax64:
     case IR::Opcode::BufferAtomicSMin64:
     case IR::Opcode::BufferAtomicUMax64:
+    case IR::Opcode::BufferAtomicISub64:
+    case IR::Opcode::BufferAtomicInc64:
+    case IR::Opcode::BufferAtomicDec64:
+    case IR::Opcode::BufferAtomicAnd64:
+    case IR::Opcode::BufferAtomicOr64:
+    case IR::Opcode::BufferAtomicXor64:
+    case IR::Opcode::BufferAtomicSwap64:
+    case IR::Opcode::BufferAtomicCmpSwap64:
     case IR::Opcode::BufferAtomicUMin64:
         return IR::Type::U64;
     case IR::Opcode::BufferAtomicFMax32:
@@ -59,6 +67,14 @@ u32 BufferAddressShift(const IR::Inst& inst, AmdGpu::DataFormat data_format) {
     case IR::Opcode::BufferAtomicSMax64:
     case IR::Opcode::BufferAtomicSMin64:
     case IR::Opcode::BufferAtomicUMax64:
+    case IR::Opcode::BufferAtomicISub64:
+    case IR::Opcode::BufferAtomicInc64:
+    case IR::Opcode::BufferAtomicDec64:
+    case IR::Opcode::BufferAtomicAnd64:
+    case IR::Opcode::BufferAtomicOr64:
+    case IR::Opcode::BufferAtomicXor64:
+    case IR::Opcode::BufferAtomicSwap64:
+    case IR::Opcode::BufferAtomicCmpSwap64:
     case IR::Opcode::BufferAtomicUMin64:
         return 3;
     case IR::Opcode::LoadBufferFormatF32:
@@ -474,57 +490,76 @@ void PatchGlobalDataShareAccess(IR::Inst& inst, Info& info, Descriptors& descrip
     const IR::U32 address_dwords = ir.ShiftRightLogical(offset, ir.Imm32(2));
     const IR::U32 address_qwords = ir.ShiftRightLogical(offset, ir.Imm32(3));
     const IR::U32 handle = ir.Imm32(binding);
+    const bool is_qword = inst.Type() == IR::Type::U64;
+    const IR::U32 address_atomic = is_qword ? address_qwords : address_dwords;
+    if (is_qword) {
+        buffer.used_types |= IR::Type::U64;
+    }
     switch (inst.GetOpcode()) {
     case IR::Opcode::SharedAtomicIAdd32:
-        inst.ReplaceUsesWith(ir.BufferAtomicIAdd(handle, address_dwords, inst.Arg(1), {}));
-        break;
     case IR::Opcode::SharedAtomicIAdd64:
-        inst.ReplaceUsesWith(ir.BufferAtomicIAdd(handle, address_qwords, IR::U64{inst.Arg(1)}, {}));
+        inst.ReplaceUsesWith(ir.BufferAtomicIAdd(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicISub32:
-        inst.ReplaceUsesWith(ir.BufferAtomicISub(handle, address_dwords, inst.Arg(1), {}));
+    case IR::Opcode::SharedAtomicISub64:
+        inst.ReplaceUsesWith(ir.BufferAtomicISub(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicSMin32:
-    case IR::Opcode::SharedAtomicUMin32: {
-        const bool is_signed = inst.GetOpcode() == IR::Opcode::SharedAtomicSMin32;
+    case IR::Opcode::SharedAtomicUMin32:
+    case IR::Opcode::SharedAtomicSMin64:
+    case IR::Opcode::SharedAtomicUMin64: {
+        const bool is_signed = inst.GetOpcode() == IR::Opcode::SharedAtomicSMin32 ||
+                               inst.GetOpcode() == IR::Opcode::SharedAtomicSMin64;
         inst.ReplaceUsesWith(
-            ir.BufferAtomicIMin(handle, address_dwords, inst.Arg(1), is_signed, {}));
+            ir.BufferAtomicIMin(handle, address_atomic, inst.Arg(1), is_signed, {}));
         break;
     }
     case IR::Opcode::SharedAtomicSMax32:
-    case IR::Opcode::SharedAtomicUMax32: {
-        const bool is_signed = inst.GetOpcode() == IR::Opcode::SharedAtomicSMax32;
+    case IR::Opcode::SharedAtomicUMax32:
+    case IR::Opcode::SharedAtomicSMax64:
+    case IR::Opcode::SharedAtomicUMax64: {
+        const bool is_signed = inst.GetOpcode() == IR::Opcode::SharedAtomicSMax32 ||
+                               inst.GetOpcode() == IR::Opcode::SharedAtomicSMax64;
         inst.ReplaceUsesWith(
-            ir.BufferAtomicIMax(handle, address_dwords, inst.Arg(1), is_signed, {}));
+            ir.BufferAtomicIMax(handle, address_atomic, inst.Arg(1), is_signed, {}));
         break;
     }
     case IR::Opcode::SharedAtomicFMin32: {
-        inst.ReplaceUsesWith(ir.BufferAtomicFMin(handle, address_dwords, inst.Arg(1), {}));
+        inst.ReplaceUsesWith(ir.BufferAtomicFMin(handle, address_atomic, inst.Arg(1), {}));
         break;
     }
     case IR::Opcode::SharedAtomicFMax32: {
-        inst.ReplaceUsesWith(ir.BufferAtomicFMax(handle, address_dwords, inst.Arg(1), {}));
+        inst.ReplaceUsesWith(ir.BufferAtomicFMax(handle, address_atomic, inst.Arg(1), {}));
         break;
     }
     case IR::Opcode::SharedAtomicInc32:
-        inst.ReplaceUsesWith(ir.BufferAtomicInc(handle, address_dwords, {}));
+    case IR::Opcode::SharedAtomicInc64:
+        inst.ReplaceUsesWith(ir.BufferAtomicInc(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicDec32:
-        inst.ReplaceUsesWith(ir.BufferAtomicDec(handle, address_dwords, {}));
+    case IR::Opcode::SharedAtomicDec64:
+        inst.ReplaceUsesWith(ir.BufferAtomicDec(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicAnd32:
-        inst.ReplaceUsesWith(ir.BufferAtomicAnd(handle, address_dwords, inst.Arg(1), {}));
+    case IR::Opcode::SharedAtomicAnd64:
+        inst.ReplaceUsesWith(ir.BufferAtomicAnd(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicOr32:
-        inst.ReplaceUsesWith(ir.BufferAtomicOr(handle, address_dwords, inst.Arg(1), {}));
+    case IR::Opcode::SharedAtomicOr64:
+        inst.ReplaceUsesWith(ir.BufferAtomicOr(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicXor32:
-        inst.ReplaceUsesWith(ir.BufferAtomicXor(handle, address_dwords, inst.Arg(1), {}));
+    case IR::Opcode::SharedAtomicXor64:
+        inst.ReplaceUsesWith(ir.BufferAtomicXor(handle, address_atomic, inst.Arg(1), {}));
+        break;
+    case IR::Opcode::SharedAtomicExchange32:
+        inst.ReplaceUsesWith(ir.BufferAtomicSwap(handle, address_atomic, inst.Arg(1), {}));
         break;
     case IR::Opcode::SharedAtomicCmpSwap32:
+    case IR::Opcode::SharedAtomicCmpSwap64:
         // Args are (address, value, cmp_value)
         inst.ReplaceUsesWith(
-            ir.BufferAtomicCmpSwap(handle, address_dwords, inst.Arg(1), inst.Arg(2), {}));
+            ir.BufferAtomicCmpSwap(handle, address_atomic, inst.Arg(1), inst.Arg(2), {}));
         break;
     case IR::Opcode::LoadSharedU16: {
         inst.ReplaceUsesWith(ir.LoadBufferU16(handle, address_words, {}));
@@ -762,6 +797,14 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
                          : IR::Value{};
     const auto get_coord = [&](u32 coord_idx, u32 dim_idx) -> IR::Value {
         const auto coord = get_addr_reg(coord_idx);
+        const bool is_layer = (view_type == AmdGpu::ImageType::Color1DArray && dim_idx == 1) ||
+                              ((view_type == AmdGpu::ImageType::Color2DArray ||
+                                view_type == AmdGpu::ImageType::Cube) &&
+                               dim_idx == 2);
+        if (is_layer) {
+            // The layer is an index in either case.
+            return coord;
+        }
         if (is_msaa) {
             // For MSAA images preserve the unnormalized coord or manually unnormalize it
             if (unnormalized) {
@@ -804,10 +847,25 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
     }();
 
     ASSERT(!inst_info.has_lod || !inst_info.has_lod_clamp);
-    const bool explicit_lod = inst_info.has_lod || inst_info.force_level0;
-    const IR::F32 lod = inst_info.has_lod        ? get_addr_reg(addr_reg++)
-                        : inst_info.force_level0 ? ir.Imm32(0.0f)
-                                                 : IR::F32{};
+    // Only pixel shaders have derivatives to pick a level with, the others sample the first one.
+    const bool has_implicit_lod = info.hw_stage == HwStage::Fragment;
+    if (inst_info.is_query_lod) {
+        inst.ReplaceUsesWith(has_implicit_lod && !is_msaa
+                                 ? ir.ImageQueryLod(handle, coords, inst_info)
+                                 : ir.CompositeConstruct(ir.Imm32(0.f), ir.Imm32(0.f),
+                                                         ir.Imm32(0.f), ir.Imm32(0.f)));
+        return;
+    }
+    const bool explicit_lod = inst_info.has_lod || inst_info.force_level0 || !has_implicit_lod;
+    const IR::F32 lod = [&] {
+        if (inst_info.has_lod) {
+            return get_addr_reg(addr_reg++);
+        }
+        if (!explicit_lod) {
+            return IR::F32{};
+        }
+        return inst_info.has_bias && !inst_info.force_level0 ? bias : ir.Imm32(0.0f);
+    }();
     const IR::F32 lod_clamp = inst_info.has_lod_clamp ? get_addr_reg(addr_reg++) : IR::F32{};
 
     auto texel = [&] -> IR::Value {
@@ -819,6 +877,10 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
                 return ir.ImageGatherDref(handle, coords, offset, dref, inst_info);
             }
             return ir.ImageGather(handle, coords, offset, inst_info);
+        }
+        if (inst_info.has_derivatives && inst_info.is_depth) {
+            return ir.ImageGradientDref(handle, coords, derivatives_dx, derivatives_dy, dref,
+                                        offset, inst_info);
         }
         if (inst_info.has_derivatives) {
             return ir.ImageGradient(handle, coords, derivatives_dx, derivatives_dy, offset,

@@ -8,20 +8,29 @@
 namespace Shader::Optimization {
 
 static void LowerCmpClass(IR::Block& block, IR::Inst& inst) {
-    ASSERT_MSG(inst.Arg(1).IsImmediate(), "Unable to resolve compare operation");
-    const auto class_mask = static_cast<IR::FloatClassFunc>(inst.Arg(1).U32());
-    if ((class_mask & IR::FloatClassFunc::NaN) == IR::FloatClassFunc::NaN) {
-        inst.ReplaceOpcode(IR::Opcode::FPIsNan32);
-    } else if ((class_mask & IR::FloatClassFunc::Infinity) == IR::FloatClassFunc::Infinity) {
-        inst.ReplaceOpcode(IR::Opcode::FPIsInf32);
-    } else if ((class_mask & IR::FloatClassFunc::Finite) == IR::FloatClassFunc::Finite) {
-        IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
-        const IR::F32 value = IR::F32{inst.Arg(0)};
-        inst.ReplaceUsesWithAndRemove(
-            ir.LogicalNot(ir.LogicalOr(ir.FPIsNan(value), ir.FPIsInf(value))));
-    } else {
-        UNREACHABLE();
+    IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
+    const IR::F32 value{inst.Arg(0)};
+    const IR::U32 mask{inst.Arg(1)};
+    if (mask.IsImmediate()) {
+        using enum IR::FloatClassFunc;
+        const auto class_mask =
+            static_cast<IR::FloatClassFunc>(mask.U32()) & (NaN | Infinity | Finite);
+        if (class_mask == NaN) {
+            inst.ReplaceUsesWithAndRemove(ir.FPIsNan(value));
+            return;
+        }
+        if (class_mask == Infinity) {
+            inst.ReplaceUsesWithAndRemove(ir.FPIsInf(value));
+            return;
+        }
+        if (class_mask == Finite) {
+            inst.ReplaceUsesWithAndRemove(
+                ir.LogicalNot(ir.LogicalOr(ir.FPIsNan(value), ir.FPIsInf(value))));
+            return;
+        }
     }
+    inst.ReplaceUsesWithAndRemove(
+        ir.FPTestClass(ir.BitCast<IR::U32>(value), ir.Imm1(false), 23, mask));
 }
 
 static void LowerPackedAncillary(IR::Inst& value) {

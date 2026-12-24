@@ -29,6 +29,7 @@ enum class ConditionOp : u32 {
     LE,
     TRU,
     U,
+    O,
 };
 
 enum class AtomicOp : u32 {
@@ -36,6 +37,7 @@ enum class AtomicOp : u32 {
     CmpSwap,
     Add,
     Sub,
+    RSub,
     Smin,
     Umin,
     Smax,
@@ -54,6 +56,12 @@ enum class NegateMode : u32 {
     None,
     Src1,
     Result,
+};
+
+enum class MaskOp : u32 {
+    And,
+    Or,
+    Xor,
 };
 
 template <typename T>
@@ -99,9 +107,8 @@ public:
     void S_CSELECT_B64(const GcnInst& inst);
     void S_AND_B32(NegateMode negate, const GcnInst& inst);
     void S_AND_B64(NegateMode negate, const GcnInst& inst);
-    void S_OR_B32(const GcnInst& inst);
+    void S_OR_B32(NegateMode negate, bool is_xor, const GcnInst& inst);
     void S_OR_B64(NegateMode negate, bool is_xor, const GcnInst& inst);
-    void S_XOR_B32(const GcnInst& inst);
     void S_LSHL_B32(const GcnInst& inst);
     void S_LSHL_B64(const GcnInst& inst);
     void S_LSHR_B32(const GcnInst& inst);
@@ -112,7 +119,7 @@ public:
     void S_BFM_B64(const GcnInst& inst);
     void S_MUL_I32(const GcnInst& inst);
     void S_BFE(const GcnInst& inst, bool is_signed);
-    void S_BFE_I32(const GcnInst& inst);
+    void S_BFE_64(const GcnInst& inst, bool is_signed);
     void S_ABSDIFF_I32(const GcnInst& inst);
     void S_NOT_B32(const GcnInst& inst);
 
@@ -126,18 +133,30 @@ public:
     void S_MOV(const GcnInst& inst);
     void S_MOV_B64(const GcnInst& inst);
     void S_NOT_B64(const GcnInst& inst);
+    void S_CMOV_B32(const GcnInst& inst);
+    void S_CMOV_B64(const GcnInst& inst);
+    void S_WQM_B32(const GcnInst& inst);
+    void S_WQM_B64(const GcnInst& inst);
+    void S_QUADMASK_B32(const GcnInst& inst);
+    void S_QUADMASK_B64(const GcnInst& inst);
     void S_BREV_B32(const GcnInst& inst);
+    void S_BREV_B64(const GcnInst& inst);
+    void S_BCNT0_I32_B32(const GcnInst& inst);
+    void S_BCNT0_I32_B64(const GcnInst& inst);
     void S_BCNT1_I32_B32(const GcnInst& inst);
     void S_BCNT1_I32_B64(const GcnInst& inst);
-    void S_FF1_I32_B32(const GcnInst& inst);
-    void S_FF1_I32_B64(const GcnInst& inst);
+    void S_FF1_I32_B32(const GcnInst& inst, bool find_zero);
+    void S_FF1_I32_B64(const GcnInst& inst, bool find_zero);
     void S_FLBIT_I32_B32(const GcnInst& inst);
     void S_FLBIT_I32_B64(const GcnInst& inst);
+    void S_FLBIT_I32(const GcnInst& inst);
+    void S_FLBIT_I32_I64(const GcnInst& inst);
+    void S_SEXT_I32(u32 bits, const GcnInst& inst);
     void S_BITSET_B32(const GcnInst& inst, u32 bit_value);
     void S_BITSET_B64(const GcnInst& inst, u32 bit_value);
     void S_GETREG_B32(const GcnInst& inst);
     void S_GETPC_B64(const GcnInst& inst);
-    void S_SAVEEXEC_B64(NegateMode negate, bool is_or, const GcnInst& inst);
+    void S_SAVEEXEC_B64(NegateMode negate, MaskOp op, const GcnInst& inst);
     void S_ABS_I32(const GcnInst& inst);
 
     // SOPC
@@ -168,6 +187,7 @@ public:
     void V_MAC_LEGACY_F32(const GcnInst& inst);
     void V_MAD_LEGACY_F32(const GcnInst& inst);
     void V_MUL_I32_I24(const GcnInst& inst, bool is_signed);
+    void V_MUL_HI_I32_I24(const GcnInst& inst, bool is_signed);
     void V_MIN_F32(const GcnInst& inst, bool is_legacy = false);
     void V_MAX_F32(const GcnInst& inst, bool is_legacy = false);
     void V_MIN_I32(const GcnInst& inst);
@@ -193,19 +213,22 @@ public:
     void V_SUBB_U32(const GcnInst& inst);
     void V_SUBBREV_U32(const GcnInst& inst);
     void V_LDEXP_F32(const GcnInst& inst);
+    void V_CVT_PKACCUM_U8_F32(const GcnInst& inst);
     void V_CVT_PKNORM_U16_F32(const GcnInst& inst);
     void V_CVT_PKNORM_I16_F32(const GcnInst& inst);
     void V_CVT_PKRTZ_F16_F32(const GcnInst& inst);
     void V_ADD_F16(const GcnInst& inst);
-    void V_SUB_F16(const GcnInst& inst);
+    void V_SUB_F16(const GcnInst& inst, bool reverse);
     void V_MUL_F16(const GcnInst& inst);
     void V_MAX_F16(const GcnInst& inst);
     void V_MIN_F16(const GcnInst& inst);
+    void V_LDEXP_F16(const GcnInst& inst);
 
     // VOP1
     void V_MOV(const GcnInst& inst);
     void V_READFIRSTLANE_B32(const GcnInst& inst);
     void V_CVT_I32_F64(const GcnInst& inst);
+    void V_CVT_U32_F64(const GcnInst& inst);
     void V_CVT_F64_I32(const GcnInst& inst);
     void V_CVT_F64_U32(const GcnInst& inst);
     void V_CVT_F32_I32(const GcnInst& inst);
@@ -221,6 +244,8 @@ public:
     void V_CVT_F64_F32(const GcnInst& inst);
     void V_CVT_F32_UBYTE(u32 index, const GcnInst& inst);
     void V_TRUNC_F64(const GcnInst& inst);
+    void V_CEIL_F64(const GcnInst& inst);
+    void V_RNDNE_F64(const GcnInst& inst);
     void V_FLOOR_F64(const GcnInst& inst);
     void V_FRACT_F32(const GcnInst& inst);
     void V_TRUNC_F32(const GcnInst& inst);
@@ -233,7 +258,11 @@ public:
     void V_RCP_F32(const GcnInst& inst);
     void V_RCP_CLAMP_F32(const GcnInst& inst);
     void V_RCP_LEGACY_F32(const GcnInst& inst);
-    void V_RCP_F64(const GcnInst& inst);
+    void V_RCP_F64(const GcnInst& inst, bool clamp);
+    void V_RSQ_F64(const GcnInst& inst, bool clamp);
+    void V_SQRT_F64(const GcnInst& inst);
+    void V_RCP_F16(const GcnInst& inst);
+    void V_SQRT_F16(const GcnInst& inst);
     void V_RSQ_LEGACY_F32(const GcnInst& inst);
     void V_RSQ_F32(const GcnInst& inst);
     void V_RSQ_CLAMP_F32(const GcnInst& inst);
@@ -259,7 +288,10 @@ public:
     void V_CMP_F64(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst);
     void V_CMP_U32(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
     void V_CMP_U64(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
-    void V_CMP_CLASS_F32(const GcnInst& inst);
+    void V_CMP_F16(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst);
+    void V_CMP_U16(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
+    void V_CMP_CLASS_F32(const GcnInst& inst, bool set_exec);
+    void V_CMP_CLASS_F64(const GcnInst& inst, bool set_exec);
 
     // VOP3a
     void V_MAD_F32(const GcnInst& inst);
@@ -279,7 +311,14 @@ public:
     void V_MAX3_U32(bool is_signed, const GcnInst& inst);
     void V_MED3_F32(const GcnInst& inst);
     void V_MED3_U32(bool is_signed, const GcnInst& inst);
-    void V_SAD(const GcnInst& inst);
+    void V_LERP_U8(const GcnInst& inst);
+    void V_MULLIT_F32(const GcnInst& inst);
+    void V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& inst);
+    void V_DIV_SCALE_F32(const GcnInst& inst);
+    void V_DIV_SCALE_F64(const GcnInst& inst);
+    void V_DIV_FIXUP_F32(const GcnInst& inst);
+    void V_DIV_FIXUP_F64(const GcnInst& inst);
+    void V_LDEXP_F64(const GcnInst& inst);
     void V_SAD_U32(const GcnInst& inst);
     void V_CVT_PK_U16_U32(const GcnInst& inst);
     void V_CVT_PK_I16_I32(const GcnInst& inst);
@@ -295,6 +334,11 @@ public:
     void V_MUL_LO_U32(const GcnInst& inst);
     void V_MUL_HI_U32(bool is_signed, const GcnInst& inst);
     void V_MAD_U64_U32(const GcnInst& inst);
+    void V_MAD_I64_I32(const GcnInst& inst);
+    void V_ADD_U16(const GcnInst& inst);
+    void V_SUB_U16(const GcnInst& inst);
+    void V_MAD_U16(const GcnInst& inst);
+    void V_MAD_F16(const GcnInst& inst);
     void V_LSHRREV_B16(const GcnInst& inst);
     void V_ASHRREV_I16(const GcnInst& inst);
     void V_LSHLREV_B16(const GcnInst& inst);
@@ -314,11 +358,14 @@ public:
     void V_PK_SUB_I16(const GcnInst& inst);
     void V_PK_LSHLREV_B16(const GcnInst& inst);
     void V_PK_LSHRREV_B16(const GcnInst& inst);
+    void V_PK_ASHRREV_I16(const GcnInst& inst);
     void V_PK_MAD_U16(const GcnInst& inst);
     void V_PK_ADD_U16(const GcnInst& inst);
     void V_PK_SUB_U16(const GcnInst& inst);
     void V_PK_MAX_U16(const GcnInst& inst);
     void V_PK_MIN_U16(const GcnInst& inst);
+    void V_PK_MAX_I16(const GcnInst& inst);
+    void V_PK_MIN_I16(const GcnInst& inst);
     void V_PK_FMA_F16(const GcnInst& inst);
     void V_PK_ADD_F16(const GcnInst& inst);
     void V_PK_MUL_F16(const GcnInst& inst);
@@ -338,7 +385,13 @@ public:
     // DS
     template <typename T = IR::U32>
     void DS_OP(const GcnInst& inst, AtomicOp op, bool rtn);
-    void DS_OP_F32(const GcnInst& inst, AtomicOp op);
+    void DS_OP_F32(const GcnInst& inst, AtomicOp op, bool rtn);
+    void DS_MSKOR(int bit_size, const GcnInst& inst, bool rtn);
+    void DS_WRXCHG2_RTN_B32(const GcnInst& inst, bool stride64);
+    void DS_READ_B8(const GcnInst& inst, bool is_signed);
+    void DS_WRITE_B8(const GcnInst& inst);
+    void DS_READ_DWORDS(u32 num_dwords, const GcnInst& inst);
+    void DS_WRITE_DWORDS(u32 num_dwords, const GcnInst& inst);
     void DS_WRITE(int bit_size, bool is_signed, bool is_pair, bool stride64, const GcnInst& inst);
     void DS_READ(int bit_size, bool is_signed, bool is_pair, bool stride64, const GcnInst& inst);
     void DS_SWIZZLE_B32(const GcnInst& inst);
@@ -383,10 +436,27 @@ private:
     template <typename T = IR::U32, bool is_signed = false>
     void SetDstPk(const InstOperand& operand, const pk_type<T>& value);
 
+    // ALU Helpers
+    IR::U32 ExtractBits(const IR::U32& base, const IR::U32& offset, const IR::U32& count,
+                        bool is_signed);
+    IR::U32 AnyBitInQuad(const IR::U32& mask);
+    IR::U32 QuadMask(const IR::U32& mask);
+
     // Vector ALU Helpers
     IR::U32 GetCarryIn(const GcnInst& inst);
     void SetCarryOut(const GcnInst& inst, const IR::U1& carry);
     IR::F32 LegacyMul(const IR::F32& a, const IR::F32& b);
+    IR::F32 RoundToF16TowardsZero(const IR::F32& value);
+    IR::F32 ClampInfinity(const IR::F32& value);
+    IR::F64 ClampInfinity(const IR::F64& value);
+    IR::F64 SelectF64(const IR::U1& cond, const IR::F64& true_value, const IR::F64& false_value);
+    void PackU8(const IR::F32& src0, const IR::U32& src1, const IR::U32& src2,
+                const InstOperand& dst);
+    IR::U1 CompareFloat(ConditionOp op, bool ordered, const IR::F32F64& src0,
+                        const IR::F32F64& src1);
+    IR::U1 CompareInteger(ConditionOp op, bool is_signed, const IR::U32U64& src0,
+                          const IR::U32U64& src1);
+    void SetCompareResult(const IR::U1& result, bool set_exec, const GcnInst& inst);
 
     void ExportRenderTarget(const GcnInst& inst);
     void ExportDepth(const GcnInst& inst);

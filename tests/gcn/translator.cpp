@@ -5,6 +5,7 @@
 #include "translator.hpp"
 
 #include <iostream>
+#include <stdexcept>
 
 #include "common/io_file.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -94,9 +95,15 @@ std::vector<u32> TranslateToSpirv(std::span<const u64> raw_gcn_insts) {
         translator.TranslateInstruction(inst);
     }
     translator.TranslateInstruction(store_inst);
+    if (program.info.translation_failed) {
+        throw std::runtime_error("the shader recompiler does not implement an instruction");
+    }
 
     Shader::Optimization::SsaRewritePass(program);
     Shader::Optimization::ResourceTrackingPassStub(program, profile);
+    Shader::Optimization::ConstantPropagationPass(program.blocks);
+    Shader::Optimization::DeadCodeEliminationPass(program);
+    Shader::Optimization::LowerHardwareIntrinsics(program);
     Shader::Optimization::ConstantPropagationPass(program.blocks);
     Shader::Optimization::DeadCodeEliminationPass(program);
     Shader::Optimization::CollectShaderInfoPass(program, profile);

@@ -89,6 +89,7 @@ void Visit(Info& info, const IR::Inst& inst, Profile const& profile) {
     case IR::Opcode::SharedAtomicAnd32:
     case IR::Opcode::SharedAtomicOr32:
     case IR::Opcode::SharedAtomicXor32:
+    case IR::Opcode::SharedAtomicExchange32:
     case IR::Opcode::SharedAtomicCmpSwap32:
         RecordSharedMemInfo(info, inst, IR::Type::U32);
         break;
@@ -152,6 +153,7 @@ void Visit(Info& info, const IR::Inst& inst, Profile const& profile) {
     case IR::Opcode::FPIsNan64:
     case IR::Opcode::FPIsInf64:
     case IR::Opcode::ConvertS32F64:
+    case IR::Opcode::ConvertU32F64:
     case IR::Opcode::ConvertF32F64:
     case IR::Opcode::ConvertF64F32:
     case IR::Opcode::ConvertF64S32:
@@ -211,6 +213,14 @@ void Visit(Info& info, const IR::Inst& inst, Profile const& profile) {
     case IR::Opcode::BufferAtomicSMax64:
     case IR::Opcode::BufferAtomicSMin64:
     case IR::Opcode::BufferAtomicUMax64:
+    case IR::Opcode::BufferAtomicISub64:
+    case IR::Opcode::BufferAtomicInc64:
+    case IR::Opcode::BufferAtomicDec64:
+    case IR::Opcode::BufferAtomicAnd64:
+    case IR::Opcode::BufferAtomicOr64:
+    case IR::Opcode::BufferAtomicXor64:
+    case IR::Opcode::BufferAtomicSwap64:
+    case IR::Opcode::BufferAtomicCmpSwap64:
     case IR::Opcode::BufferAtomicUMin64:
         info.uses_buffer_int64_atomics = true;
         break;

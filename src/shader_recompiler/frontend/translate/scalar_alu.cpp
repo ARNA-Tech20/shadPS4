@@ -49,11 +49,17 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
         case Opcode::S_AND_B64:
             return S_AND_B64(NegateMode::None, inst);
         case Opcode::S_OR_B32:
-            return S_OR_B32(inst);
+            return S_OR_B32(NegateMode::None, false, inst);
         case Opcode::S_OR_B64:
             return S_OR_B64(NegateMode::None, false, inst);
         case Opcode::S_XOR_B32:
-            return S_XOR_B32(inst);
+            return S_OR_B32(NegateMode::None, true, inst);
+        case Opcode::S_ORN2_B32:
+            return S_OR_B32(NegateMode::Src1, false, inst);
+        case Opcode::S_NOR_B32:
+            return S_OR_B32(NegateMode::Result, false, inst);
+        case Opcode::S_XNOR_B32:
+            return S_OR_B32(NegateMode::Result, true, inst);
         case Opcode::S_NOT_B32:
             return S_NOT_B32(inst);
         case Opcode::S_XOR_B64:
@@ -94,6 +100,10 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
             return S_BFE(inst, true);
         case Opcode::S_BFE_U32:
             return S_BFE(inst, false);
+        case Opcode::S_BFE_U64:
+            return S_BFE_64(inst, false);
+        case Opcode::S_BFE_I64:
+            return S_BFE_64(inst, true);
         case Opcode::S_ABSDIFF_I32:
             return S_ABSDIFF_I32(inst);
 
@@ -104,22 +114,50 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
             return S_MOV_B64(inst);
         case Opcode::S_NOT_B64:
             return S_NOT_B64(inst);
+        case Opcode::S_CMOV_B32:
+            return S_CMOV_B32(inst);
+        case Opcode::S_CMOV_B64:
+            return S_CMOV_B64(inst);
+        case Opcode::S_WQM_B32:
+            return S_WQM_B32(inst);
         case Opcode::S_WQM_B64:
-            break;
+            return S_WQM_B64(inst);
+        case Opcode::S_QUADMASK_B32:
+            return S_QUADMASK_B32(inst);
+        case Opcode::S_QUADMASK_B64:
+            return S_QUADMASK_B64(inst);
         case Opcode::S_BREV_B32:
             return S_BREV_B32(inst);
+        case Opcode::S_BREV_B64:
+            return S_BREV_B64(inst);
+        case Opcode::S_BCNT0_I32_B32:
+            return S_BCNT0_I32_B32(inst);
+        case Opcode::S_BCNT0_I32_B64:
+            return S_BCNT0_I32_B64(inst);
         case Opcode::S_BCNT1_I32_B32:
             return S_BCNT1_I32_B32(inst);
         case Opcode::S_BCNT1_I32_B64:
             return S_BCNT1_I32_B64(inst);
+        case Opcode::S_FF0_I32_B32:
+            return S_FF1_I32_B32(inst, true);
+        case Opcode::S_FF0_I32_B64:
+            return S_FF1_I32_B64(inst, true);
         case Opcode::S_FF1_I32_B32:
-            return S_FF1_I32_B32(inst);
+            return S_FF1_I32_B32(inst, false);
         case Opcode::S_FF1_I32_B64:
-            return S_FF1_I32_B64(inst);
+            return S_FF1_I32_B64(inst, false);
         case Opcode::S_FLBIT_I32_B32:
             return S_FLBIT_I32_B32(inst);
         case Opcode::S_FLBIT_I32_B64:
             return S_FLBIT_I32_B64(inst);
+        case Opcode::S_FLBIT_I32:
+            return S_FLBIT_I32(inst);
+        case Opcode::S_FLBIT_I32_I64:
+            return S_FLBIT_I32_I64(inst);
+        case Opcode::S_SEXT_I32_I8:
+            return S_SEXT_I32(8, inst);
+        case Opcode::S_SEXT_I32_I16:
+            return S_SEXT_I32(16, inst);
         case Opcode::S_BITSET0_B32:
             return S_BITSET_B32(inst, 0);
         case Opcode::S_BITSET1_B32:
@@ -129,9 +167,21 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
         case Opcode::S_BITSET1_B64:
             return S_BITSET_B64(inst, 1);
         case Opcode::S_AND_SAVEEXEC_B64:
-            return S_SAVEEXEC_B64(NegateMode::None, false, inst);
+            return S_SAVEEXEC_B64(NegateMode::None, MaskOp::And, inst);
+        case Opcode::S_OR_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::None, MaskOp::Or, inst);
+        case Opcode::S_XOR_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::None, MaskOp::Xor, inst);
+        case Opcode::S_ANDN2_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::Src1, MaskOp::And, inst);
         case Opcode::S_ORN2_SAVEEXEC_B64:
-            return S_SAVEEXEC_B64(NegateMode::Src1, true, inst);
+            return S_SAVEEXEC_B64(NegateMode::Src1, MaskOp::Or, inst);
+        case Opcode::S_NAND_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::Result, MaskOp::And, inst);
+        case Opcode::S_NOR_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::Result, MaskOp::Or, inst);
+        case Opcode::S_XNOR_SAVEEXEC_B64:
+            return S_SAVEEXEC_B64(NegateMode::Result, MaskOp::Xor, inst);
         case Opcode::S_ABS_I32:
             return S_ABS_I32(inst);
         default:
@@ -220,6 +270,12 @@ void Translator::EmitSOPK(const GcnInst& inst) {
         return S_ADDK_I32(inst);
     case Opcode::S_MULK_I32:
         return S_MULK_I32(inst);
+    case Opcode::S_SETREG_B32:
+    case Opcode::S_SETREG_IMM32_B32:
+        // The host has no way to change the rounding or denormal mode inside a shader.
+        LOG_WARNING(Render_Recompiler, "Ignoring write to hardware register {}",
+                    inst.control.sopk.simm & 0x3f);
+        return;
     default:
         LogMissingOpcode(inst);
     }
@@ -361,10 +417,16 @@ void Translator::S_AND_B64(NegateMode negate, const GcnInst& inst) {
     SetDst64(inst.dst[0], result);
 }
 
-void Translator::S_OR_B32(const GcnInst& inst) {
+void Translator::S_OR_B32(NegateMode negate, bool is_xor, const GcnInst& inst) {
     const IR::U32 src0{GetSrc(inst.src[0])};
-    const IR::U32 src1{GetSrc(inst.src[1])};
-    const IR::U32 result{ir.BitwiseOr(src0, src1)};
+    IR::U32 src1{GetSrc(inst.src[1])};
+    if (negate == NegateMode::Src1) {
+        src1 = ir.BitwiseNot(src1);
+    }
+    IR::U32 result{is_xor ? IR::U32{ir.BitwiseXor(src0, src1)} : IR::U32{ir.BitwiseOr(src0, src1)}};
+    if (negate == NegateMode::Result) {
+        result = ir.BitwiseNot(result);
+    }
     SetDst(inst.dst[0], result);
     ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
 }
@@ -381,14 +443,6 @@ void Translator::S_OR_B64(NegateMode negate, bool is_xor, const GcnInst& inst) {
     }
     ir.SetScc(ir.InverseBallot(result));
     SetDst64(inst.dst[0], result);
-}
-
-void Translator::S_XOR_B32(const GcnInst& inst) {
-    const IR::U32 src0{GetSrc(inst.src[0])};
-    const IR::U32 src1{GetSrc(inst.src[1])};
-    const IR::U32 result{ir.BitwiseXor(src0, src1)};
-    SetDst(inst.dst[0], result);
-    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
 }
 
 void Translator::S_NOT_B32(const GcnInst& inst) {
@@ -471,9 +525,28 @@ void Translator::S_BFE(const GcnInst& inst, bool is_signed) {
     const IR::U32 src1{GetSrc(inst.src[1])};
     const IR::U32 offset{ir.BitwiseAnd(src1, ir.Imm32(0x1F))};
     const IR::U32 count{ir.BitFieldExtract(src1, ir.Imm32(16), ir.Imm32(7))};
-    const IR::U32 result{ir.BitFieldExtract(src0, offset, count, is_signed)};
+    const IR::U32 result{ExtractBits(src0, offset, count, is_signed)};
     SetDst(inst.dst[0], result);
     ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
+}
+
+void Translator::S_BFE_64(const GcnInst& inst, bool is_signed) {
+    const IR::U64 src0{GetSrc64(inst.src[0])};
+    const IR::U32 src1{GetSrc(inst.src[1])};
+    const IR::U32 offset{ir.BitwiseAnd(src1, ir.Imm32(0x3F))};
+    const IR::U32 count{ir.UMin(ir.BitFieldExtract(src1, ir.Imm32(16), ir.Imm32(7)),
+                                ir.ISub(ir.Imm32(64), offset))};
+    // Move the field to the top and back down again. A shift by 64 is undefined, so an empty field
+    // is selected explicitly.
+    const IR::U32 left{ir.BitwiseAnd(ir.ISub(ir.ISub(ir.Imm32(64), offset), count), ir.Imm32(63))};
+    const IR::U32 right{ir.BitwiseAnd(ir.ISub(ir.Imm32(64), count), ir.Imm32(63))};
+    const IR::U64 top{ir.ShiftLeftLogical(src0, left)};
+    const IR::U64 field{is_signed ? ir.ShiftRightArithmetic(top, right)
+                                  : ir.ShiftRightLogical(top, right)};
+    const IR::U64 zero{ir.Imm64(u64(0))};
+    const IR::U64 result{ir.Select(ir.IEqual(count, ir.Imm32(0)), zero, field)};
+    SetDst64(inst.dst[0], result);
+    ir.SetScc(ir.INotEqual(result, zero));
 }
 
 void Translator::S_ABSDIFF_I32(const GcnInst& inst) {
@@ -499,9 +572,11 @@ void Translator::S_MOVK(const GcnInst& inst, bool is_conditional) {
 }
 
 void Translator::S_CMPK(ConditionOp cond, bool is_signed, const GcnInst& inst) {
+    // The immediate is sign extended for the signed compares and zero extended for the unsigned
+    // ones.
     const s32 simm16 = inst.control.sopk.simm;
     const IR::U32 lhs = GetSrc(inst.dst[0]);
-    const IR::U32 rhs = ir.Imm32(simm16);
+    const IR::U32 rhs = is_signed ? ir.Imm32(simm16) : ir.Imm32(u32(static_cast<u16>(simm16)));
     const IR::U1 result = [&] {
         switch (cond) {
         case ConditionOp::EQ:
@@ -559,8 +634,80 @@ void Translator::S_NOT_B64(const GcnInst& inst) {
     SetDst64(inst.dst[0], result);
 }
 
+void Translator::S_CMOV_B32(const GcnInst& inst) {
+    SetDst(inst.dst[0], IR::U32{ir.Select(ir.GetScc(), GetSrc(inst.src[0]), GetSrc(inst.dst[0]))});
+}
+
+void Translator::S_CMOV_B64(const GcnInst& inst) {
+    SetDst64(inst.dst[0],
+             IR::U64{ir.Select(ir.GetScc(), GetSrc64(inst.src[0]), GetSrc64(inst.dst[0]))});
+}
+
+IR::U32 Translator::AnyBitInQuad(const IR::U32& mask) {
+    const IR::U32 pairs{ir.BitwiseOr(mask, ir.ShiftRightLogical(mask, ir.Imm32(1)))};
+    return ir.BitwiseAnd(ir.BitwiseOr(pairs, ir.ShiftRightLogical(pairs, ir.Imm32(2))),
+                         ir.Imm32(0x11111111u));
+}
+
+void Translator::S_WQM_B32(const GcnInst& inst) {
+    const IR::U32 result{ir.IMul(AnyBitInQuad(GetSrc(inst.src[0])), ir.Imm32(0xF))};
+    SetDst(inst.dst[0], result);
+    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
+}
+
+void Translator::S_WQM_B64(const GcnInst& inst) {
+    // Helper lanes always run on the host, so the mask itself is left alone.
+    if (inst.src[0].field != inst.dst[0].field || inst.src[0].code != inst.dst[0].code) {
+        S_MOV_B64(inst);
+    }
+}
+
+IR::U32 Translator::QuadMask(const IR::U32& mask) {
+    IR::U32 quads{AnyBitInQuad(mask)};
+    quads = ir.BitwiseAnd(ir.BitwiseOr(quads, ir.ShiftRightLogical(quads, ir.Imm32(3))),
+                          ir.Imm32(0x03030303u));
+    quads = ir.BitwiseAnd(ir.BitwiseOr(quads, ir.ShiftRightLogical(quads, ir.Imm32(6))),
+                          ir.Imm32(0x000F000Fu));
+    return ir.BitwiseAnd(ir.BitwiseOr(quads, ir.ShiftRightLogical(quads, ir.Imm32(12))),
+                         ir.Imm32(0xFFu));
+}
+
+void Translator::S_QUADMASK_B32(const GcnInst& inst) {
+    const IR::U32 result{QuadMask(GetSrc(inst.src[0]))};
+    SetDst(inst.dst[0], result);
+    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
+}
+
+void Translator::S_QUADMASK_B64(const GcnInst& inst) {
+    const IR::Value unpacked{ir.UnpackUint2x32(GetSrc64(inst.src[0]))};
+    const IR::U32 lo{QuadMask(IR::U32{ir.CompositeExtract(unpacked, 0)})};
+    const IR::U32 hi{QuadMask(IR::U32{ir.CompositeExtract(unpacked, 1)})};
+    const IR::U32 result{ir.BitwiseOr(lo, ir.ShiftLeftLogical(hi, ir.Imm32(8)))};
+    SetDst64(inst.dst[0], ir.PackUint2x32(ir.CompositeConstruct(result, ir.Imm32(0u))));
+    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
+}
+
 void Translator::S_BREV_B32(const GcnInst& inst) {
     SetDst(inst.dst[0], ir.BitReverse(GetSrc(inst.src[0])));
+}
+
+void Translator::S_BREV_B64(const GcnInst& inst) {
+    const IR::Value unpacked{ir.UnpackUint2x32(GetSrc64(inst.src[0]))};
+    const IR::U32 lo{ir.BitReverse(IR::U32{ir.CompositeExtract(unpacked, 0)})};
+    const IR::U32 hi{ir.BitReverse(IR::U32{ir.CompositeExtract(unpacked, 1)})};
+    SetDst64(inst.dst[0], ir.PackUint2x32(ir.CompositeConstruct(hi, lo)));
+}
+
+void Translator::S_BCNT0_I32_B32(const GcnInst& inst) {
+    const IR::U32 result = ir.BitCount(ir.BitwiseNot(GetSrc(inst.src[0])));
+    SetDst(inst.dst[0], result);
+    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
+}
+
+void Translator::S_BCNT0_I32_B64(const GcnInst& inst) {
+    const IR::U32 result = ir.BitCount(IR::U64{ir.BitwiseNot(GetSrc64(inst.src[0]))});
+    SetDst(inst.dst[0], result);
+    ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
 }
 
 void Translator::S_BCNT1_I32_B32(const GcnInst& inst) {
@@ -575,15 +722,28 @@ void Translator::S_BCNT1_I32_B64(const GcnInst& inst) {
     ir.SetScc(ir.INotEqual(result, ir.Imm32(0)));
 }
 
-void Translator::S_FF1_I32_B32(const GcnInst& inst) {
-    const IR::U32 src0{GetSrc(inst.src[0])};
-    const IR::U32 result{ir.FindILsb(src0)};
-    SetDst(inst.dst[0], result);
+void Translator::S_FF1_I32_B32(const GcnInst& inst, bool find_zero) {
+    IR::U32 src0{GetSrc(inst.src[0])};
+    if (find_zero) {
+        src0 = ir.BitwiseNot(src0);
+    }
+    SetDst(inst.dst[0], ir.FindILsb(src0));
 }
 
-void Translator::S_FF1_I32_B64(const GcnInst& inst) {
-    const IR::U64 src0{GetSrc64(inst.src[0])};
-    SetDst(inst.dst[0], ir.BallotFindLsb(src0));
+void Translator::S_FF1_I32_B64(const GcnInst& inst, bool find_zero) {
+    // The source is not always a lane mask, so a ballot search, which ignores the bits above the
+    // host subgroup size and is undefined for zero, does not work here.
+    IR::U64 src0{GetSrc64(inst.src[0])};
+    if (find_zero) {
+        src0 = ir.BitwiseNot(src0);
+    }
+    const IR::Value unpacked{ir.UnpackUint2x32(src0)};
+    const IR::U32 lo{ir.CompositeExtract(unpacked, 0)};
+    const IR::U32 hi{ir.CompositeExtract(unpacked, 1)};
+    const IR::U32 zero{ir.Imm32(0)};
+    const IR::U32 from_hi{ir.Select(
+        ir.INotEqual(hi, zero), IR::U32{ir.IAdd(ir.FindILsb(hi), ir.Imm32(32))}, ir.Imm32(~0U))};
+    SetDst(inst.dst[0], IR::U32{ir.Select(ir.INotEqual(lo, zero), ir.FindILsb(lo), from_hi)});
 }
 
 void Translator::S_FLBIT_I32_B32(const GcnInst& inst) {
@@ -608,6 +768,27 @@ void Translator::S_FLBIT_I32_B64(const GcnInst& inst) {
     SetDst(inst.dst[0], IR::U32{ir.Select(cond, pos_from_left, ir.Imm32(~0U))});
 }
 
+void Translator::S_FLBIT_I32(const GcnInst& inst) {
+    const IR::U32 src0{GetSrc(inst.src[0])};
+    // Bits that differ from the sign.
+    const IR::U32 bits{ir.BitwiseXor(src0, ir.ShiftRightArithmetic(src0, ir.Imm32(31)))};
+    SetDst(inst.dst[0],
+           IR::U32{ir.Select(ir.INotEqual(bits, ir.Imm32(0)),
+                             IR::U32{ir.ISub(ir.Imm32(31), ir.FindUMsb(bits))}, ir.Imm32(~0U))});
+}
+
+void Translator::S_FLBIT_I32_I64(const GcnInst& inst) {
+    const IR::U64 src0{GetSrc64(inst.src[0])};
+    const IR::U64 bits{ir.BitwiseXor(src0, ir.ShiftRightArithmetic(src0, ir.Imm32(63)))};
+    SetDst(inst.dst[0],
+           IR::U32{ir.Select(ir.INotEqual(bits, ir.Imm64(u64(0))),
+                             IR::U32{ir.ISub(ir.Imm32(63), ir.FindUMsb(bits))}, ir.Imm32(~0U))});
+}
+
+void Translator::S_SEXT_I32(u32 bits, const GcnInst& inst) {
+    SetDst(inst.dst[0], ir.BitFieldExtract(GetSrc(inst.src[0]), ir.Imm32(0), ir.Imm32(bits), true));
+}
+
 void Translator::S_BITSET_B32(const GcnInst& inst, u32 bit_value) {
     const IR::U32 old_value{GetSrc(inst.dst[0])};
     const IR::U32 offset{ir.BitFieldExtract(GetSrc(inst.src[0]), ir.Imm32(0U), ir.Imm32(5U))};
@@ -623,7 +804,7 @@ void Translator::S_BITSET_B64(const GcnInst& inst, u32 bit_value) {
     SetDst64(inst.dst[0], result);
 }
 
-void Translator::S_SAVEEXEC_B64(NegateMode negate, bool is_or, const GcnInst& inst) {
+void Translator::S_SAVEEXEC_B64(NegateMode negate, MaskOp op, const GcnInst& inst) {
     IR::U64 exec{ir.Ballot(ir.GetExec())};
     const IR::U64 src{GetSrc64(inst.src[0])};
     SetDst64(inst.dst[0], exec);
@@ -632,7 +813,18 @@ void Translator::S_SAVEEXEC_B64(NegateMode negate, bool is_or, const GcnInst& in
     if (negate == NegateMode::Src1) {
         exec = ir.BitwiseNot(exec);
     }
-    IR::U64 result = is_or ? ir.BitwiseOr(exec, src) : ir.BitwiseAnd(exec, src);
+    IR::U64 result = [&]() -> IR::U64 {
+        switch (op) {
+        case MaskOp::And:
+            return ir.BitwiseAnd(exec, src);
+        case MaskOp::Or:
+            return ir.BitwiseOr(exec, src);
+        case MaskOp::Xor:
+            return ir.BitwiseXor(exec, src);
+        default:
+            UNREACHABLE();
+        }
+    }();
     if (negate == NegateMode::Result) {
         result = ir.BitwiseNot(result);
     }

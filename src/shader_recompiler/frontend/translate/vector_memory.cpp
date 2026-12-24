@@ -86,10 +86,20 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
         // Buffer atomic operations
     case Opcode::BUFFER_ATOMIC_ADD:
         return BUFFER_ATOMIC(AtomicOp::Add, inst);
+    case Opcode::BUFFER_ATOMIC_ADD_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Add, inst);
+    case Opcode::BUFFER_ATOMIC_SUB:
+        return BUFFER_ATOMIC(AtomicOp::Sub, inst);
+    case Opcode::BUFFER_ATOMIC_SUB_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Sub, inst);
     case Opcode::BUFFER_ATOMIC_SWAP:
         return BUFFER_ATOMIC(AtomicOp::Swap, inst);
+    case Opcode::BUFFER_ATOMIC_SWAP_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Swap, inst);
     case Opcode::BUFFER_ATOMIC_CMPSWAP:
         return BUFFER_ATOMIC(AtomicOp::CmpSwap, inst);
+    case Opcode::BUFFER_ATOMIC_CMPSWAP_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::CmpSwap, inst);
     case Opcode::BUFFER_ATOMIC_SMIN:
         return BUFFER_ATOMIC(AtomicOp::Smin, inst);
     case Opcode::BUFFER_ATOMIC_SMIN_X2:
@@ -108,14 +118,24 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
         return BUFFER_ATOMIC<IR::U64>(AtomicOp::Umax, inst);
     case Opcode::BUFFER_ATOMIC_AND:
         return BUFFER_ATOMIC(AtomicOp::And, inst);
+    case Opcode::BUFFER_ATOMIC_AND_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::And, inst);
     case Opcode::BUFFER_ATOMIC_OR:
         return BUFFER_ATOMIC(AtomicOp::Or, inst);
+    case Opcode::BUFFER_ATOMIC_OR_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Or, inst);
     case Opcode::BUFFER_ATOMIC_XOR:
         return BUFFER_ATOMIC(AtomicOp::Xor, inst);
+    case Opcode::BUFFER_ATOMIC_XOR_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Xor, inst);
     case Opcode::BUFFER_ATOMIC_INC:
         return BUFFER_ATOMIC(AtomicOp::Inc, inst);
+    case Opcode::BUFFER_ATOMIC_INC_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Inc, inst);
     case Opcode::BUFFER_ATOMIC_DEC:
         return BUFFER_ATOMIC(AtomicOp::Dec, inst);
+    case Opcode::BUFFER_ATOMIC_DEC_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Dec, inst);
     case Opcode::BUFFER_ATOMIC_FMIN:
         return BUFFER_ATOMIC<IR::F32>(AtomicOp::Fmin, inst);
     case Opcode::BUFFER_ATOMIC_FMAX:
@@ -144,9 +164,12 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
     case Opcode::IMAGE_ATOMIC_SWAP:
         return IMAGE_ATOMIC(AtomicOp::Swap, inst);
     case Opcode::IMAGE_ATOMIC_CMPSWAP:
+    case Opcode::IMAGE_ATOMIC_FCMPSWAP:
         return IMAGE_ATOMIC(AtomicOp::CmpSwap, inst);
     case Opcode::IMAGE_ATOMIC_ADD:
         return IMAGE_ATOMIC(AtomicOp::Add, inst);
+    case Opcode::IMAGE_ATOMIC_SUB:
+        return IMAGE_ATOMIC(AtomicOp::Sub, inst);
     case Opcode::IMAGE_ATOMIC_SMIN:
         return IMAGE_ATOMIC(AtomicOp::Smin, inst);
     case Opcode::IMAGE_ATOMIC_UMIN:
@@ -186,6 +209,30 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
     case Opcode::IMAGE_SAMPLE_C_O:
     case Opcode::IMAGE_SAMPLE_C_LZ_O:
     case Opcode::IMAGE_SAMPLE_CD:
+    case Opcode::IMAGE_SAMPLE_CL:
+    case Opcode::IMAGE_SAMPLE_CL_O:
+    case Opcode::IMAGE_SAMPLE_B_CL:
+    case Opcode::IMAGE_SAMPLE_B_CL_O:
+    case Opcode::IMAGE_SAMPLE_D_CL_O:
+    case Opcode::IMAGE_SAMPLE_CD_O:
+    case Opcode::IMAGE_SAMPLE_CD_CL:
+    case Opcode::IMAGE_SAMPLE_CD_CL_O:
+    case Opcode::IMAGE_SAMPLE_C_L:
+    case Opcode::IMAGE_SAMPLE_C_L_O:
+    case Opcode::IMAGE_SAMPLE_C_B:
+    case Opcode::IMAGE_SAMPLE_C_B_O:
+    case Opcode::IMAGE_SAMPLE_C_CL:
+    case Opcode::IMAGE_SAMPLE_C_CL_O:
+    case Opcode::IMAGE_SAMPLE_C_B_CL:
+    case Opcode::IMAGE_SAMPLE_C_B_CL_O:
+    case Opcode::IMAGE_SAMPLE_C_D:
+    case Opcode::IMAGE_SAMPLE_C_D_O:
+    case Opcode::IMAGE_SAMPLE_C_D_CL:
+    case Opcode::IMAGE_SAMPLE_C_D_CL_O:
+    case Opcode::IMAGE_SAMPLE_C_CD:
+    case Opcode::IMAGE_SAMPLE_C_CD_O:
+    case Opcode::IMAGE_SAMPLE_C_CD_CL:
+    case Opcode::IMAGE_SAMPLE_C_CD_CL_O:
         return IMAGE_SAMPLE(inst);
 
         // Image gather operations
@@ -199,6 +246,20 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
     case Opcode::IMAGE_GATHER4_C_LZ:
     case Opcode::IMAGE_GATHER4_LZ_O:
     case Opcode::IMAGE_GATHER4_C_LZ_O:
+    case Opcode::IMAGE_GATHER4_L_O:
+    case Opcode::IMAGE_GATHER4_C_L_O:
+    case Opcode::IMAGE_GATHER4_B:
+    case Opcode::IMAGE_GATHER4_B_O:
+    case Opcode::IMAGE_GATHER4_C_B:
+    case Opcode::IMAGE_GATHER4_C_B_O:
+    case Opcode::IMAGE_GATHER4_CL:
+    case Opcode::IMAGE_GATHER4_CL_O:
+    case Opcode::IMAGE_GATHER4_B_CL:
+    case Opcode::IMAGE_GATHER4_B_CL_O:
+    case Opcode::IMAGE_GATHER4_C_CL:
+    case Opcode::IMAGE_GATHER4_C_CL_O:
+    case Opcode::IMAGE_GATHER4_C_B_CL:
+    case Opcode::IMAGE_GATHER4_C_B_CL_O:
         return IMAGE_GATHER(inst);
 
         // Image misc operations
@@ -389,7 +450,14 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
         case AtomicOp::Swap:
             return ir.BufferAtomicSwap(handle, address, vdata_val, buffer_info);
         case AtomicOp::CmpSwap: {
-            const IR::Value cmp_val = ir.GetVectorReg(vdata + 1);
+            const IR::Value cmp_val = [&] -> IR::Value {
+                if constexpr (std::is_same_v<T, IR::U64>) {
+                    return ir.PackUint2x32(ir.CompositeConstruct(
+                        ir.GetVectorReg<IR::U32>(vdata + 2), ir.GetVectorReg<IR::U32>(vdata + 3)));
+                } else {
+                    return ir.GetVectorReg(vdata + 1);
+                }
+            }();
             return ir.BufferAtomicCmpSwap(handle, address, vdata_val, cmp_val, buffer_info);
         }
         case AtomicOp::FCmpSwap: {
@@ -398,6 +466,8 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
         }
         case AtomicOp::Add:
             return ir.BufferAtomicIAdd(handle, address, vdata_val, buffer_info);
+        case AtomicOp::Sub:
+            return ir.BufferAtomicISub(handle, address, vdata_val, buffer_info);
         case AtomicOp::Smin:
             return ir.BufferAtomicIMin(handle, address, vdata_val, true, buffer_info);
         case AtomicOp::Umin:
@@ -413,9 +483,9 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
         case AtomicOp::Xor:
             return ir.BufferAtomicXor(handle, address, vdata_val, buffer_info);
         case AtomicOp::Inc:
-            return ir.BufferAtomicInc(handle, address, buffer_info);
+            return ir.BufferAtomicInc(handle, address, vdata_val, buffer_info);
         case AtomicOp::Dec:
-            return ir.BufferAtomicDec(handle, address, buffer_info);
+            return ir.BufferAtomicDec(handle, address, vdata_val, buffer_info);
         case AtomicOp::Fmin:
             return ir.BufferAtomicFMin(handle, address, vdata_val, buffer_info);
         case AtomicOp::Fmax:
@@ -427,7 +497,9 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
 
     if (mubuf.glc) {
         if constexpr (std::is_same_v<T, IR::U64>) {
-            UNREACHABLE();
+            const IR::Value halves = ir.UnpackUint2x32(IR::U64{original_val});
+            ir.SetVectorReg(vdata, IR::U32{ir.CompositeExtract(halves, 0)});
+            ir.SetVectorReg(vdata + 1, IR::U32{ir.CompositeExtract(halves, 1)});
         } else {
             ir.SetVectorReg(vdata, T{original_val});
         }
@@ -556,7 +628,9 @@ void Translator::IMAGE_ATOMIC(AtomicOp op, const GcnInst& inst) {
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
 
-    const IR::Value value = ir.GetVectorReg(val_reg);
+    const bool is_float = op == AtomicOp::Fmin || op == AtomicOp::Fmax;
+    const IR::Value value = is_float ? IR::Value{ir.GetVectorReg<IR::F32>(val_reg)}
+                                     : IR::Value{ir.GetVectorReg<IR::U32>(val_reg)};
     const IR::Value tsharp_low =
         ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
                               ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
@@ -573,13 +647,15 @@ void Translator::IMAGE_ATOMIC(AtomicOp op, const GcnInst& inst) {
     const IR::Value prev = [&] {
         switch (op) {
         case AtomicOp::Swap:
-            return ir.ImageAtomicExchange(handle, body, value, {});
+            return ir.ImageAtomicExchange(handle, body, value, info);
         case AtomicOp::CmpSwap: {
             const IR::Value cmp_val = ir.GetVectorReg(val_reg + 1);
             return ir.ImageAtomicCmpSwap(handle, body, value, cmp_val, info);
         }
         case AtomicOp::Add:
             return ir.ImageAtomicIAdd(handle, body, value, info);
+        case AtomicOp::Sub:
+            return ir.ImageAtomicIAdd(handle, body, ir.INeg(IR::U32{value}), info);
         case AtomicOp::Smin:
             return ir.ImageAtomicIMin(handle, body, value, true, info);
         case AtomicOp::Umin:
@@ -607,17 +683,18 @@ void Translator::IMAGE_ATOMIC(AtomicOp op, const GcnInst& inst) {
         }
     }();
     if (mimg.glc) {
-        ir.SetVectorReg(val_reg, IR::U32{prev});
+        ir.SetVectorReg(val_reg, is_float ? ir.BitCast<IR::U32>(IR::F32{prev}) : IR::U32{prev});
     }
 }
 
 IR::Value EmitImageSample(IR::IREmitter& ir, const GcnInst& inst, const IR::ScalarReg tsharp_reg,
                           const IR::ScalarReg sampler_reg, const IR::VectorReg addr_reg,
-                          bool gather, u32 pc) {
+                          bool gather, u32 pc, bool query_lod = false) {
     const auto& mimg = inst.control.mimg;
     const auto flags = MimgModifierFlags(mimg.mod);
 
     IR::TextureInstInfo info{};
+    info.is_query_lod.Assign(query_lod);
     info.is_depth.Assign(flags.test(MimgModifier::Pcf));
     info.has_bias.Assign(flags.test(MimgModifier::LodBias));
     info.has_lod_clamp.Assign(flags.test(MimgModifier::LodClamp));
@@ -697,6 +774,23 @@ IR::Value EmitImageSample(IR::IREmitter& ir, const GcnInst& inst, const IR::Scal
     return texel;
 }
 
+void Translator::IMAGE_GET_LOD(const GcnInst& inst) {
+    const auto& mimg = inst.control.mimg;
+    IR::VectorReg dst_reg{inst.dst[0].code};
+    const IR::VectorReg addr_reg{inst.src[0].code};
+    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
+    const IR::ScalarReg sampler_reg{inst.src[3].code * 4};
+    // Needs the sampler and takes the same address as a sample.
+    const IR::Value lod =
+        EmitImageSample(ir, inst, tsharp_reg, sampler_reg, addr_reg, false, pc, true);
+    if (mimg.dmask & 1) {
+        ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(lod, 0)});
+    }
+    if (mimg.dmask & 2) {
+        ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(lod, 1)});
+    }
+}
+
 void Translator::IMAGE_SAMPLE(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
@@ -738,37 +832,6 @@ void Translator::IMAGE_GATHER(const GcnInst& inst) {
     for (u32 i = 0; i < 4; i++) {
         const IR::F32 value = IR::F32{ir.CompositeExtract(texel, i)};
         ir.SetVectorReg(dest_reg++, value);
-    }
-}
-
-void Translator::IMAGE_GET_LOD(const GcnInst& inst) {
-    const auto& mimg = inst.control.mimg;
-    IR::VectorReg dst_reg{inst.dst[0].code};
-    IR::VectorReg addr_reg{inst.src[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
-
-    IR::TextureInstInfo info{};
-    info.is_array.Assign(mimg.da);
-    info.is_r128.Assign(mimg.r128);
-
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
-    const IR::Value body = ir.CompositeConstruct(
-        ir.GetVectorReg<IR::F32>(addr_reg), ir.GetVectorReg<IR::F32>(addr_reg + 1),
-        ir.GetVectorReg<IR::F32>(addr_reg + 2), ir.GetVectorReg<IR::F32>(addr_reg + 3));
-    const IR::Value lod = ir.ImageQueryLod(ir.ImageHandle(tsharp_low, tsharp_high), body, info);
-    if (mimg.dmask & 1) {
-        ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(lod, 0)});
-    }
-    if (mimg.dmask & 2) {
-        ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(lod, 1)});
     }
 }
 

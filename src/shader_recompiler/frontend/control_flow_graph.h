@@ -57,7 +57,8 @@ class CFG {
     using iterator = BlockList::iterator;
 
 public:
-    explicit CFG(Common::ObjectPool<Block>& block_pool, std::span<const GcnInst> inst_list);
+    explicit CFG(Common::ObjectPool<Block>& block_pool, std::span<const GcnInst> inst_list,
+                 bool is_compute);
 
     [[nodiscard]] iterator begin() {
         return blocks.begin();
@@ -94,6 +95,7 @@ private:
 public:
     Common::ObjectPool<Block>& block_pool;
     std::span<const GcnInst> inst_list;
+    bool is_compute;
     std::vector<u32> index_to_pc;
     boost::container::small_vector<Label, 16> labels;
     BlockList blocks;

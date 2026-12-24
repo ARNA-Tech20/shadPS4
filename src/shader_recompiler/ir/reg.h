@@ -28,7 +28,7 @@ enum class FloatClassFunc : u32 {
     Infinity = PositiveInfinity | NegativeInfinity,
     Negative = NegativeInfinity | NegativeNormal | NegativeDenorm | NegativeZero,
     Finite = NegativeNormal | NegativeDenorm | NegativeZero | PositiveNormal | PositiveDenorm |
-        PositiveZero,
+             PositiveZero,
 };
 DECLARE_ENUM_FLAG_OPERATORS(FloatClassFunc)
 
@@ -46,6 +46,7 @@ union TextureInstInfo {
     BitField<10, 1, u32> is_unnormalized;
     BitField<11, 1, u32> is_gather;
     BitField<12, 1, u32> is_r128;
+    BitField<13, 1, u32> is_query_lod;
     BitField<16, 16, u32> pc;
 };
 

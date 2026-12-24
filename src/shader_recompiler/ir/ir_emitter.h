@@ -119,13 +119,14 @@ public:
     [[nodiscard]] U32U64 SharedAtomicAnd(const U32& address, const U32U64& data, bool is_gds);
     [[nodiscard]] U32U64 SharedAtomicOr(const U32& address, const U32U64& data, bool is_gds);
     [[nodiscard]] U32U64 SharedAtomicXor(const U32& address, const U32U64& data, bool is_gds);
+    [[nodiscard]] U32 SharedAtomicSwap(const U32& address, const U32& data, bool is_gds);
     [[nodiscard]] U32U64 SharedAtomicCmpSwap(const U32& address, const U32U64& value,
                                              const U32U64& cmp_value, bool is_gds);
 
-    template <typename T = U32>
-    [[nodiscard]] T SharedAtomicInc(const U32& address, bool is_gds);
-    template <typename T = U32>
-    [[nodiscard]] T SharedAtomicDec(const U32& address, bool is_gds);
+    [[nodiscard]] U32 SharedAtomicInc(const U32& address, const U32& data, bool is_gds);
+    [[nodiscard]] U64 SharedAtomicInc(const U32& address, const U64& data, bool is_gds);
+    [[nodiscard]] U32 SharedAtomicDec(const U32& address, const U32& data, bool is_gds);
+    [[nodiscard]] U64 SharedAtomicDec(const U32& address, const U64& data, bool is_gds);
 
     [[nodiscard]] U32 ReadConst(const Value& base, const U32& offset);
     [[nodiscard]] U32 ReadConstBuffer(const Value& handle, const U32& index, BufferInstInfo info);
@@ -165,9 +166,9 @@ public:
     [[nodiscard]] Value BufferAtomicFMax(const Value& handle, const Value& address,
                                          const Value& value, BufferInstInfo info);
     [[nodiscard]] Value BufferAtomicInc(const Value& handle, const Value& address,
-                                        BufferInstInfo info);
+                                        const Value& value, BufferInstInfo info);
     [[nodiscard]] Value BufferAtomicDec(const Value& handle, const Value& address,
-                                        BufferInstInfo info);
+                                        const Value& value, BufferInstInfo info);
     [[nodiscard]] Value BufferAtomicAnd(const Value& handle, const Value& address,
                                         const Value& value, BufferInstInfo info);
     [[nodiscard]] Value BufferAtomicOr(const Value& handle, const Value& address,
@@ -279,6 +280,10 @@ public:
     [[nodiscard]] U1 FPIsNan(const F32F64& value);
     [[nodiscard]] U1 FPIsInf(const F32F64& value);
     [[nodiscard]] U1 FPCmpClass32(const F32& value, const U32& op);
+    /// Tests the class of a floating point value from its raw bits. high_bits is the dword with the
+    /// sign, low_bits_set tells if there are mantissa bits set outside of it.
+    [[nodiscard]] U1 FPTestClass(const U32& high_bits, const U1& low_bits_set, u32 mantissa_bits,
+                                 const U32& class_mask);
     [[nodiscard]] U1 FPOrdered(const F32F64& lhs, const F32F64& rhs);
     [[nodiscard]] U1 FPUnordered(const F32F64& lhs, const F32F64& rhs);
     [[nodiscard]] F32F64 FPMax(const F32F64& lhs, const F32F64& rhs);
@@ -425,6 +430,10 @@ public:
                                       const Value& derivatives_dx, const Value& derivatives_dy,
                                       const Value& offset, const F32& lod_clamp,
                                       TextureInstInfo info);
+    [[nodiscard]] Value ImageGradientDref(const Value& handle, const Value& coords,
+                                          const Value& derivatives_dx, const Value& derivatives_dy,
+                                          const F32& dref, const Value& offset,
+                                          TextureInstInfo info);
     [[nodiscard]] Value ImageRead(const Value& handle, const Value& coords, const U32& lod,
                                   const U32& multisampling, TextureInstInfo info);
     void ImageWrite(const Value& handle, const Value& coords, const U32& lod,

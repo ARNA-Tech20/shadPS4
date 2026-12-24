@@ -432,6 +432,10 @@ U32U64 IREmitter::SharedAtomicXor(const U32& address, const U32U64& data, bool i
     }
 }
 
+U32 IREmitter::SharedAtomicSwap(const U32& address, const U32& data, bool is_gds) {
+    return Inst<U32>(Opcode::SharedAtomicExchange32, Flags{is_gds}, address, data);
+}
+
 U32U64 IREmitter::SharedAtomicISub(const U32& address, const U32U64& data, bool is_gds) {
     switch (data.Type()) {
     case Type::U32:
@@ -455,24 +459,20 @@ U32U64 IREmitter::SharedAtomicCmpSwap(const U32& address, const U32U64& value,
     }
 }
 
-template <>
-U32 IREmitter::SharedAtomicInc(const U32& address, bool is_gds) {
-    return Inst<U32>(Opcode::SharedAtomicInc32, Flags{is_gds}, address);
+U32 IREmitter::SharedAtomicInc(const U32& address, const U32& data, bool is_gds) {
+    return Inst<U32>(Opcode::SharedAtomicInc32, Flags{is_gds}, address, data);
 }
 
-template <>
-U64 IREmitter::SharedAtomicInc(const U32& address, bool is_gds) {
-    return Inst<U64>(Opcode::SharedAtomicInc64, Flags{is_gds}, address);
+U64 IREmitter::SharedAtomicInc(const U32& address, const U64& data, bool is_gds) {
+    return Inst<U64>(Opcode::SharedAtomicInc64, Flags{is_gds}, address, data);
 }
 
-template <>
-U32 IREmitter::SharedAtomicDec(const U32& address, bool is_gds) {
-    return Inst<U32>(Opcode::SharedAtomicDec32, Flags{is_gds}, address);
+U32 IREmitter::SharedAtomicDec(const U32& address, const U32& data, bool is_gds) {
+    return Inst<U32>(Opcode::SharedAtomicDec32, Flags{is_gds}, address, data);
 }
 
-template <>
-U64 IREmitter::SharedAtomicDec(const U32& address, bool is_gds) {
-    return Inst<U64>(Opcode::SharedAtomicDec64, Flags{is_gds}, address);
+U64 IREmitter::SharedAtomicDec(const U32& address, const U64& data, bool is_gds) {
+    return Inst<U64>(Opcode::SharedAtomicDec64, Flags{is_gds}, address, data);
 }
 
 U32 IREmitter::ReadConst(const Value& base, const U32& offset) {
@@ -605,7 +605,14 @@ Value IREmitter::BufferAtomicIAdd(const Value& handle, const Value& address, con
 
 Value IREmitter::BufferAtomicISub(const Value& handle, const Value& address, const Value& value,
                                   BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicISub32, Flags{info}, handle, address, value);
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicISub32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicISub64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicIMin(const Value& handle, const Value& address, const Value& value,
@@ -646,37 +653,88 @@ Value IREmitter::BufferAtomicFMax(const Value& handle, const Value& address, con
     return Inst(Opcode::BufferAtomicFMax32, Flags{info}, handle, address, value);
 }
 
-Value IREmitter::BufferAtomicInc(const Value& handle, const Value& address, BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicInc32, Flags{info}, handle, address);
+Value IREmitter::BufferAtomicInc(const Value& handle, const Value& address, const Value& value,
+                                 BufferInstInfo info) {
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicInc32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicInc64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
-Value IREmitter::BufferAtomicDec(const Value& handle, const Value& address, BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicDec32, Flags{info}, handle, address);
+Value IREmitter::BufferAtomicDec(const Value& handle, const Value& address, const Value& value,
+                                 BufferInstInfo info) {
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicDec32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicDec64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicAnd(const Value& handle, const Value& address, const Value& value,
                                  BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicAnd32, Flags{info}, handle, address, value);
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicAnd32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicAnd64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicOr(const Value& handle, const Value& address, const Value& value,
                                 BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicOr32, Flags{info}, handle, address, value);
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicOr32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicOr64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicXor(const Value& handle, const Value& address, const Value& value,
                                  BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicXor32, Flags{info}, handle, address, value);
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicXor32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicXor64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicSwap(const Value& handle, const Value& address, const Value& value,
                                   BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicSwap32, Flags{info}, handle, address, value);
+    switch (value.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicSwap32, Flags{info}, handle, address, value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicSwap64, Flags{info}, handle, address, value);
+    default:
+        ThrowInvalidType(value.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicCmpSwap(const Value& handle, const Value& address, const Value& vdata,
                                      const Value& cmp_value, BufferInstInfo info) {
-    return Inst(Opcode::BufferAtomicCmpSwap32, Flags{info}, handle, address, vdata, cmp_value);
+    switch (vdata.Type()) {
+    case Type::U32:
+        return Inst(Opcode::BufferAtomicCmpSwap32, Flags{info}, handle, address, vdata, cmp_value);
+    case Type::U64:
+        return Inst(Opcode::BufferAtomicCmpSwap64, Flags{info}, handle, address, vdata, cmp_value);
+    default:
+        ThrowInvalidType(vdata.Type());
+    }
 }
 
 Value IREmitter::BufferAtomicFCmpSwap(const Value& handle, const Value& address, const Value& vdata,
@@ -1456,6 +1514,33 @@ U1 IREmitter::FPCmpClass32(const F32& value, const U32& op) {
     return Inst<U1>(Opcode::FPCmpClass32, value, op);
 }
 
+U1 IREmitter::FPTestClass(const U32& high_bits, const U1& low_bits_set, u32 mantissa_bits,
+                          const U32& class_mask) {
+    // Working on the bits keeps the denormal mode and the fast math rules of the host out of it.
+    const u32 mantissa_mask = (1u << mantissa_bits) - 1;
+    const u32 exponent_mask = 0x7FFFFFFFu & ~mantissa_mask;
+    const U32 zero{Imm32(0u)};
+    const U1 negative{ILessThan(high_bits, zero, true)};
+    const U1 has_mantissa{
+        LogicalOr(INotEqual(BitwiseAnd(high_bits, Imm32(mantissa_mask)), zero), low_bits_set)};
+    const U1 is_quiet{INotEqual(BitwiseAnd(high_bits, Imm32(1u << (mantissa_bits - 1))), zero)};
+    const U32 exponent{BitwiseAnd(high_bits, Imm32(exponent_mask))};
+
+    const auto pick = [&](const U1& cond, FloatClassFunc if_true, FloatClassFunc if_false) {
+        return U32{
+            Select(cond, Imm32(static_cast<u32>(if_true)), Imm32(static_cast<u32>(if_false)))};
+    };
+    using enum FloatClassFunc;
+    const U32 max_exponent{Select(has_mantissa, pick(is_quiet, QuietNan, SignalingNan),
+                                  pick(negative, NegativeInfinity, PositiveInfinity))};
+    const U32 min_exponent{Select(has_mantissa, pick(negative, NegativeDenorm, PositiveDenorm),
+                                  pick(negative, NegativeZero, PositiveZero))};
+    const U32 other_exponent{pick(negative, NegativeNormal, PositiveNormal)};
+    const U32 value_class{Select(IEqual(exponent, Imm32(exponent_mask)), max_exponent,
+                                 Select(IEqual(exponent, zero), min_exponent, other_exponent))};
+    return INotEqual(BitwiseAnd(value_class, class_mask), zero);
+}
+
 U1 IREmitter::FPOrdered(const F32F64& lhs, const F32F64& rhs) {
     if (lhs.Type() != rhs.Type()) {
         UNREACHABLE_MSG("Mismatching types {} and {}", lhs.Type(), rhs.Type());
@@ -1937,6 +2022,8 @@ U32U64 IREmitter::ConvertFToU(size_t bitsize, const F32F64& value) {
         switch (value.Type()) {
         case Type::F32:
             return Inst<U32>(Opcode::ConvertU32F32, value);
+        case Type::F64:
+            return Inst<U32>(Opcode::ConvertU32F64, value);
         default:
             ThrowInvalidType(value.Type());
         }
@@ -2010,6 +2097,7 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
         default:
             break;
         }
+        break;
     case 16:
         switch (value.Type()) {
         case Type::U32:
@@ -2017,15 +2105,19 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
         default:
             break;
         }
+        break;
     case 32:
         switch (value.Type()) {
         case Type::U8:
             return Inst<U32>(Opcode::ConvertU32U8, value);
         case Type::U16:
             return Inst<U32>(Opcode::ConvertU32U16, value);
+        case Type::U64:
+            return Inst<U32>(Opcode::ConvertU32U64, value);
         default:
             break;
         }
+        break;
     case 64:
         switch (value.Type()) {
         case Type::U32:
@@ -2033,6 +2125,7 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
         default:
             break;
         }
+        break;
     default:
         break;
     }
@@ -2227,6 +2320,13 @@ Value IREmitter::ImageGradient(const Value& handle, const Value& coords,
                                const Value& offset, const F32& lod_clamp, TextureInstInfo info) {
     return Inst(Opcode::ImageGradient, Flags{info}, handle, coords, derivatives_dx, derivatives_dy,
                 offset, lod_clamp);
+}
+
+Value IREmitter::ImageGradientDref(const Value& handle, const Value& coords,
+                                   const Value& derivatives_dx, const Value& derivatives_dy,
+                                   const F32& dref, const Value& offset, TextureInstInfo info) {
+    return Inst(Opcode::ImageGradientDref, Flags{info}, handle, coords, derivatives_dx,
+                derivatives_dy, dref, offset);
 }
 
 Value IREmitter::ImageRead(const Value& handle, const Value& coords, const U32& lod,
