@@ -5,6 +5,7 @@
 #include <bitset>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -735,13 +736,32 @@ void CFG::LinkBlocks() {
 }
 
 void CFG::RemoveUnreachableBlocks() {
-    for (auto it = std::next(blocks.begin()); it != blocks.end();) {
-        if (it->num_predecessors == 0) {
-            LOG_WARNING(Render_Recompiler, "Removing unreachable block begin={:#x}", it->begin);
-            it = blocks.erase(it);
-        } else {
-            it++;
+    ASSERT_MSG(!blocks.empty(), "Program without an end");
+    // Dead code can branch too: a block that only dead blocks lead to is as unreachable as they
+    // are.
+    std::unordered_set<const Block*> reached;
+    std::vector<const Block*> worklist{&*blocks.begin()};
+    while (!worklist.empty()) {
+        const Block* const block = worklist.back();
+        worklist.pop_back();
+        if (!block || !reached.insert(block).second) {
+            continue;
         }
+        worklist.push_back(block->branch_true);
+        worklist.push_back(block->branch_false);
+    }
+    for (auto it = blocks.begin(); it != blocks.end();) {
+        if (reached.contains(&*it)) {
+            it++;
+            continue;
+        }
+        LOG_WARNING(Render_Recompiler, "Removing unreachable block begin={:#x}", it->begin);
+        for (Block* const target : {it->branch_true, it->branch_false}) {
+            if (target) {
+                target->num_predecessors--;
+            }
+        }
+        it = blocks.erase(it);
     }
 }
 

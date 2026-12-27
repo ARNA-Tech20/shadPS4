@@ -255,6 +255,7 @@ Id EmitGetAttributeU32(EmitContext& ctx, IR::Attribute attr, u32 comp) {
 }
 
 void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 element) {
+    ASSERT_MSG(ctx.hw_stage != HwStage::Compute, "Export of {} in a compute shader", attr);
     const auto op_store = [&](Id pointer) {
         const auto [component_type, is_integer] = OutputAttrComponentType(ctx, attr);
         if (is_integer) {
@@ -283,6 +284,7 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
     if (IR::IsMrt(attr)) {
         const u32 index{u32(attr) - u32(IR::Attribute::RenderTarget0)};
         const auto& info{ctx.frag_outputs.at(index)};
+        ASSERT_MSG(info.num_components > 0, "Export to undeclared render target {}", index);
         if (element < 3 && ctx.runtime_info.hw.fs.color_buffers[index].blend_self_scale) {
             // Emulates GCN's factor-scaled min/max blend: min/max(src*src, dst*dst).
             value = ctx.OpFMul(ctx.F32[1], value, value);
@@ -292,6 +294,11 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, Id value, u32 elemen
         } else {
             return op_store(ctx.OpAccessChain(info.pointer_type, info.id, ctx.ConstU32(element)));
         }
+    }
+    if (ctx.hw_stage == HwStage::Fragment) {
+        ASSERT_MSG(attr == IR::Attribute::Depth || attr == IR::Attribute::SampleMask ||
+                       attr == IR::Attribute::StencilRef,
+                   "Export of {} in a pixel shader", attr);
     }
     switch (attr) {
     case IR::Attribute::Position0:

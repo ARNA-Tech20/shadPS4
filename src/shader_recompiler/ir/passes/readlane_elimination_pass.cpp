@@ -1,21 +1,28 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <bit>
 #include <unordered_map>
 #include <queue>
 #include "shader_recompiler/ir/program.h"
 
 namespace Shader::Optimization {
 
-static IR::Inst* SearchChain(IR::Inst* inst, u32 lane) {
-    while (inst->GetOpcode() == IR::Opcode::WriteLane) {
+/// Returns the write to the lane, or where the search for it ends. A register that held a constant
+/// before its lanes were written ends the search with that constant.
+static IR::Value SearchChain(IR::Value value, u32 lane) {
+    while (!value.IsImmediate() && value.Inst()->GetOpcode() == IR::Opcode::WriteLane) {
+        const IR::Inst* inst = value.Inst();
         if (inst->Arg(2).U32() == lane) {
             // We found a possible write lane source, return it.
-            return inst;
+            return value;
         }
-        inst = inst->Arg(0).Inst();
+        value = inst->Arg(0);
     }
-    return inst;
+    if (value.IsImmediate() && value.Type() == IR::Type::F32) {
+        return IR::Value{std::bit_cast<u32>(value.F32())};
+    }
+    return value;
 }
 
 static bool IsPossibleToEliminate(IR::Inst* inst, u32 lane) {
@@ -30,7 +37,11 @@ static bool IsPossibleToEliminate(IR::Inst* inst, u32 lane) {
         queue.pop();
 
         // If it's a WriteLane search for possible candidates
-        if (inst = SearchChain(inst, lane); inst->GetOpcode() == IR::Opcode::WriteLane) {
+        const IR::Value source = SearchChain(IR::Value{inst}, lane);
+        if (source.IsImmediate()) {
+            continue;
+        }
+        if (inst = source.Inst(); inst->GetOpcode() == IR::Opcode::WriteLane) {
             // We found a possible write lane source, stop looking here.
             continue;
         }
@@ -59,7 +70,11 @@ using PhiMap = std::unordered_map<IR::Inst*, IR::Value>;
 
 static IR::Value GetRealValue(PhiMap& phi_map, IR::Inst* inst, u32 lane) {
     // If this is a WriteLane op search the chain for a possible candidate.
-    if (inst = SearchChain(inst, lane); inst->GetOpcode() == IR::Opcode::WriteLane) {
+    const IR::Value source = SearchChain(IR::Value{inst}, lane);
+    if (source.IsImmediate()) {
+        return source;
+    }
+    if (inst = source.Inst(); inst->GetOpcode() == IR::Opcode::WriteLane) {
         return inst->Arg(1);
     }
 
@@ -111,11 +126,14 @@ void ReadLaneEliminationPass(IR::Program& program) {
             }
 
             const u32 lane = inst.Arg(1).U32();
-            IR::Inst* prod = inst.Arg(0).Inst();
+            const IR::Value source = SearchChain(inst.Arg(0), lane);
+            IR::Inst* const prod = source.IsImmediate() ? nullptr : source.Inst();
             IR::Value replacement{};
 
             // Check simple case of no control flow and phis
-            if (prod = SearchChain(prod, lane); prod->GetOpcode() == IR::Opcode::WriteLane) {
+            if (!prod) {
+                replacement = source;
+            } else if (prod->GetOpcode() == IR::Opcode::WriteLane) {
                 replacement = prod->Arg(1);
             } else if (prod->GetOpcode() == IR::Opcode::Phi && IsPossibleToEliminate(prod, lane)) {
                 replacement = GetRealValue(phi_map, prod, lane);
