@@ -109,7 +109,17 @@ void Translator::EmitScalarAlu(const GcnInst& inst) {
 
             // SOP1
         case Opcode::S_MOV_B32:
+        case Opcode::S_MOV_REGRD_B32:
+        case Opcode::S_MOV_FED_B32:
             return S_MOV(inst);
+        case Opcode::S_MOVRELS_B32:
+            return S_MOVRELS(inst, 1);
+        case Opcode::S_MOVRELS_B64:
+            return S_MOVRELS(inst, 2);
+        case Opcode::S_MOVRELD_B32:
+            return S_MOVRELD(inst, 1);
+        case Opcode::S_MOVRELD_B64:
+            return S_MOVRELD(inst, 2);
         case Opcode::S_MOV_B64:
             return S_MOV_B64(inst);
         case Opcode::S_NOT_B64:
@@ -621,6 +631,35 @@ void Translator::S_MULK_I32(const GcnInst& inst) {
 
 void Translator::S_MOV(const GcnInst& inst) {
     SetDst(inst.dst[0], GetSrc(inst.src[0]));
+}
+
+void Translator::S_MOVRELS(const GcnInst& inst, u32 num_dwords) {
+    info.has_movrel = true;
+    ASSERT(inst.src[0].field == OperandField::ScalarGPR);
+    const IR::ScalarReg src{inst.src[0].code};
+    const IR::U32 m0 = ir.GetM0();
+    std::array<IR::U32, 2> values;
+    for (u32 i = 0; i < num_dwords; ++i) {
+        values[i] = ir.SMovRelS(src + i, m0);
+    }
+    if (num_dwords == 1) {
+        return SetDst(inst.dst[0], values[0]);
+    }
+    SetDst64(inst.dst[0], ir.PackUint2x32(ir.CompositeConstruct(values[0], values[1])));
+}
+
+void Translator::S_MOVRELD(const GcnInst& inst, u32 num_dwords) {
+    info.has_movrel = true;
+    ASSERT(inst.dst[0].field == OperandField::ScalarGPR);
+    const IR::ScalarReg dst{inst.dst[0].code};
+    const IR::U32 m0 = ir.GetM0();
+    if (num_dwords == 1) {
+        return ir.SMovRelD(dst, GetSrc(inst.src[0]), m0);
+    }
+    const IR::Value halves = ir.UnpackUint2x32(GetSrc64(inst.src[0]));
+    for (u32 i = 0; i < num_dwords; ++i) {
+        ir.SMovRelD(dst + i, IR::U32{ir.CompositeExtract(halves, i)}, m0);
+    }
 }
 
 void Translator::S_MOV_B64(const GcnInst& inst) {

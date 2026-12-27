@@ -140,6 +140,13 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
         return BUFFER_ATOMIC<IR::F32>(AtomicOp::Fmin, inst);
     case Opcode::BUFFER_ATOMIC_FMAX:
         return BUFFER_ATOMIC<IR::F32>(AtomicOp::Fmax, inst);
+    // Only differs from the integer version in how it compares NaN and zeros.
+    case Opcode::BUFFER_ATOMIC_FCMPSWAP_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::CmpSwap, inst);
+    case Opcode::BUFFER_ATOMIC_FMIN_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Fmin, inst);
+    case Opcode::BUFFER_ATOMIC_FMAX_X2:
+        return BUFFER_ATOMIC<IR::U64>(AtomicOp::Fmax, inst);
     case Opcode::BUFFER_ATOMIC_FCMPSWAP:
         return BUFFER_ATOMIC<IR::F32>(AtomicOp::FCmpSwap, inst);
 
@@ -499,9 +506,27 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
         case AtomicOp::Dec:
             return ir.BufferAtomicDec(handle, address, vdata_val, buffer_info);
         case AtomicOp::Fmin:
-            return ir.BufferAtomicFMin(handle, address, vdata_val, buffer_info);
-        case AtomicOp::Fmax:
-            return ir.BufferAtomicFMax(handle, address, vdata_val, buffer_info);
+        case AtomicOp::Fmax: {
+            const bool is_min = op == AtomicOp::Fmin;
+            if constexpr (std::is_same_v<T, IR::U64>) {
+                return IR::Value{AtomicFMinMax64(
+                    IR::U64{vdata_val}, is_min,
+                    [&](const IR::U64& value) {
+                        return is_min
+                                   ? ir.BufferAtomicIMax(handle, address, value, false, buffer_info)
+                                   : ir.BufferAtomicIMin(handle, address, value, false,
+                                                         buffer_info);
+                    },
+                    [&](const IR::U64& value) {
+                        return is_min
+                                   ? ir.BufferAtomicIMin(handle, address, value, true, buffer_info)
+                                   : ir.BufferAtomicIMax(handle, address, value, true, buffer_info);
+                    })};
+            } else {
+                return is_min ? ir.BufferAtomicFMin(handle, address, vdata_val, buffer_info)
+                              : ir.BufferAtomicFMax(handle, address, vdata_val, buffer_info);
+            }
+        }
         default:
             UNREACHABLE();
         }

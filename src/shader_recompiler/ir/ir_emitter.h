@@ -58,6 +58,8 @@ public:
     void SetScalarReg(IR::ScalarReg reg, const U32F32& value);
     void SetVectorReg(IR::VectorReg reg, const U32F32& value);
 
+    [[nodiscard]] U32 SMovRelS(IR::ScalarReg reg, const U32& m0);
+    void SMovRelD(IR::ScalarReg reg, const U32& value, const U32& m0);
     [[nodiscard]] U32 VMovRelS(IR::VectorReg reg, const U32& m0);
     void VMovRelD(IR::VectorReg reg, const U32& value, const U32& m0);
 
@@ -123,6 +125,9 @@ public:
     [[nodiscard]] U32U64 SharedAtomicCmpSwap(const U32& address, const U32U64& value,
                                              const U32U64& cmp_value, bool is_gds);
 
+    /// MEM = MEM >= size ? MEM - size : MEM + other
+    [[nodiscard]] U32 SharedAtomicWrap(const U32& address, const U32& size, const U32& other,
+                                       bool is_gds);
     [[nodiscard]] U32 SharedAtomicInc(const U32& address, const U32& data, bool is_gds);
     [[nodiscard]] U64 SharedAtomicInc(const U32& address, const U64& data, bool is_gds);
     [[nodiscard]] U32 SharedAtomicDec(const U32& address, const U32& data, bool is_gds);
@@ -180,6 +185,9 @@ public:
     [[nodiscard]] Value BufferAtomicCmpSwap(const Value& handle, const Value& address,
                                             const Value& value, const Value& cmp_value,
                                             BufferInstInfo info);
+    [[nodiscard]] Value BufferAtomicWrap(const Value& handle, const Value& address,
+                                         const Value& size, const Value& other,
+                                         BufferInstInfo info);
     [[nodiscard]] Value BufferAtomicFCmpSwap(const Value& handle, const Value& address,
                                              const Value& value, const Value& cmp_value,
                                              BufferInstInfo info);

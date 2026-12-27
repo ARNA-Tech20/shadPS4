@@ -179,6 +179,7 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
         .pSpecializationInfo = &specialization,
     };
     const vk::ComputePipelineCreateInfo compute_pipeline_ci = {
+        .flags = vk::PipelineCreateFlagBits::eDispatchBase,
         .stage = shader_ci,
         .layout = *pl_layout,
     };
@@ -194,7 +195,8 @@ vk::Pipeline TileManager::GetTilingPipeline(const ImageInfo& info, bool is_tiler
 }
 
 std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* in_buffer,
-                                                       u64 in_offset, const ImageInfo& info) {
+                                                       u64 in_offset, const ImageInfo& info,
+                                                       std::span<const LinearRange> ranges) {
     if (!info.props.is_tiled) {
         return {in_buffer, in_offset};
     }
@@ -267,8 +269,18 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer* 
     }};
     cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute, *pl_layout, 0, set_writes);
 
-    const auto dim_x = (info.guest_size / (info.num_bits / 8)) / 64;
-    cmdbuf.dispatch(dim_x, 1, 1);
+    const u32 group_size = 64 * (info.num_bits / 8);
+    if (ranges.empty()) {
+        cmdbuf.dispatch(info.guest_size / group_size, 1, 1);
+    }
+    for (const auto& [offset, size] : ranges) {
+        const u32 first = offset / group_size;
+        const u32 end =
+            std::min((offset + size + group_size - 1) / group_size, info.guest_size / group_size);
+        if (first < end) {
+            cmdbuf.dispatchBase(first, 0, 0, end - first, 1, 1);
+        }
+    }
 
     runtime.AccessBuffer(staging.buffer, staging.offset, info.guest_size,
                          vk::PipelineStageFlagBits2::eComputeShader,

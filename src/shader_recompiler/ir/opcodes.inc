@@ -63,6 +63,7 @@ OPCODE(SharedAtomicXor32,                                   U32,            U32,
 OPCODE(SharedAtomicXor64,                                   U64,            U32,            U64,                                                            )
 OPCODE(SharedAtomicExchange32,                              U32,            U32,            U32,                                                            )
 OPCODE(SharedAtomicCmpSwap32,                               U32,            U32,            U32,            U32,                                            )
+OPCODE(SharedAtomicWrap32, U32, U32, U32, U32, )
 OPCODE(SharedAtomicCmpSwap64,                               U64,            U32,            U64,            U64,                                            )
 
 // Context getters/setters
@@ -71,6 +72,8 @@ OPCODE(GetScalarRegister,                                   U32,            Scal
 OPCODE(SetScalarRegister,                                   Void,           ScalarReg,      U32,                                                            )
 OPCODE(GetVectorRegister,                                   U32,            VectorReg,                                                                      )
 OPCODE(SetVectorRegister,                                   Void,           VectorReg,      U32,                                                            )
+OPCODE(SMovRelS, U32, ScalarReg, U32, )
+OPCODE(SMovRelD, Void, ScalarReg, U32, U32, )
 OPCODE(VMovRelS,                                            U32,            VectorReg,      U32,                                                            )
 OPCODE(VMovRelD,                                            Void,           VectorReg,      U32,            U32,                                            )
 OPCODE(GetVirtualRegister,                                  Opaque,         VirtualReg,                                                                     )
@@ -168,6 +171,7 @@ OPCODE(BufferAtomicXor64,                                   U64,            Opaq
 OPCODE(BufferAtomicSwap32,                                  U32,            Opaque,         Opaque,         U32,                                            )
 OPCODE(BufferAtomicSwap64,                                  U64,            Opaque,         Opaque,         U64,                                            )
 OPCODE(BufferAtomicCmpSwap32,                               U32,            Opaque,         Opaque,         U32,            U32,                            )
+OPCODE(BufferAtomicWrap32, U32, Opaque, Opaque, U32, U32, )
 OPCODE(BufferAtomicCmpSwap64,                               U64,            Opaque,         Opaque,         U64,            U64,                            )
 OPCODE(BufferAtomicFCmpSwap32,                              F32,            Opaque,         Opaque,         F32,            F32,                            )
 

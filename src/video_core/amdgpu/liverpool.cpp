@@ -17,6 +17,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderdoc.h"
+#include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace AmdGpu {
@@ -186,6 +187,243 @@ void Liverpool::Process(std::stop_token stoken) {
     }
 }
 
+void Liverpool::SkipPacket(const PM4Header* header, std::string_view reason) {
+    const auto opcode = header->type3.opcode.Value();
+    const auto name = magic_enum::enum_name(opcode);
+    const auto what =
+        fmt::format("GPU command {} (0x{:02x})", name.empty() ? "unknown" : name, u32(opcode));
+    Vulkan::ReportSkipped(what, reason);
+}
+
+void Liverpool::RunDmaData(const PM4DmaData* dma_data) {
+    if (dma_data->dst_addr_lo == 0x3022C || !rasterizer) {
+        return;
+    }
+    const bool src_memory =
+        dma_data->src_sel == DmaDataSrc::Memory || dma_data->src_sel == DmaDataSrc::MemoryUsingL2;
+    const bool dst_memory =
+        dma_data->dst_sel == DmaDataDst::Memory || dma_data->dst_sel == DmaDataDst::MemoryUsingL2;
+    const bool src_gds = dma_data->src_sel == DmaDataSrc::Gds;
+    const bool dst_gds = dma_data->dst_sel == DmaDataDst::Gds;
+    if (dma_data->command.das != 0 || (!dst_memory && !dst_gds) || (src_gds && dst_gds)) {
+        SkipPacket(reinterpret_cast<const PM4Header*>(dma_data),
+                   fmt::format("src_sel = {}, dst_sel = {}, das = {}", u32(dma_data->src_sel),
+                               u32(dma_data->dst_sel), u32(dma_data->command.das)));
+        return;
+    }
+    const u32 num_bytes = dma_data->NumBytes();
+    const VAddr dst = dst_gds ? dma_data->dst_addr_lo : dma_data->DstAddress<VAddr>();
+    if (src_memory || src_gds) {
+        const VAddr src = src_gds ? dma_data->src_addr_lo : dma_data->SrcAddress<VAddr>();
+        rasterizer->CopyBuffer(dst, src, num_bytes, dst_gds, src_gds);
+    } else {
+        rasterizer->FillBuffer(dst, num_bytes, dma_data->data, dst_gds);
+    }
+}
+
+void Liverpool::RunWriteData(const PM4Header* header) {
+    const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
+    const u32 num_words = header->type3.count.Value() - 2;
+    const u32 dst_sel = write_data->dst_sel.Value();
+    const bool one_address = write_data->wr_one_addr.Value() != 0;
+    if (header->type3.count.Value() < 3) {
+        return;
+    }
+    switch (dst_sel) {
+    case 0: { // Registers
+        const u64 reg = write_data->Address<u64>();
+        if (reg >= Regs::NumRegs || (!one_address && reg + num_words > Regs::NumRegs)) {
+            SkipPacket(header, "it writes a register that does not exist");
+            return;
+        }
+        for (u32 i = 0; i < num_words; ++i) {
+            regs.reg_array[reg + (one_address ? 0 : i)] = write_data->data[i];
+        }
+        return;
+    }
+    case 2:
+    case 5: { // Memory
+        if (rasterizer) {
+            rasterizer->OnFence();
+        }
+        if (one_address) {
+            *write_data->Address<u32*>() = write_data->data[num_words - 1];
+        } else {
+            std::memcpy(write_data->Address<void*>(), write_data->data, num_words * sizeof(u32));
+        }
+        return;
+    }
+    default:
+        SkipPacket(header, fmt::format("dst_sel = {}", dst_sel));
+    }
+}
+
+bool Liverpool::RunAtomic(const PM4Header* header) {
+    const auto* atomic = reinterpret_cast<const PM4CmdAtomicMem*>(header);
+    const auto op = atomic->op.Value();
+    if (!PM4CmdAtomicMem::IsKnown(op)) {
+        SkipPacket(header, fmt::format("operation {:#x}", atomic->dw1 & 0x7f));
+        return true;
+    }
+    if (rasterizer) {
+        rasterizer->OnFence();
+    }
+    const auto run = [&]<typename T>(T data, T compare) {
+        auto* address = std::bit_cast<T*>(atomic->addr_lo | u64(atomic->addr_hi) << 32);
+        std::atomic_ref<T> memory{*address};
+        T old = memory.load();
+        while (!memory.compare_exchange_weak(old, PM4CmdAtomicMem::Apply(op, old, data, compare))) {
+        }
+        static constexpr u32 Loop = 1;
+        return op != PM4CmdAtomicMem::Op::CmpSwap || atomic->command.Value() != Loop ||
+               old == compare;
+    };
+    if (atomic->is_64bit.Value() != 0) {
+        return run(atomic->data_lo | u64(atomic->data_hi) << 32,
+                   atomic->compare_lo | u64(atomic->compare_hi) << 32);
+    }
+    return run(atomic->data_lo, atomic->compare_lo);
+}
+
+bool Liverpool::RunCommonPacket(const PM4Header* header) {
+    const auto* it_body = reinterpret_cast<const u32*>(header) + 1;
+    const u32 count = header->type3.NumWords();
+    // Registers are saved in memory at their own offset.
+    const auto load_regs = [&](u32 base) {
+        const auto* source =
+            std::bit_cast<const u32*>((it_body[0] & ~3u) | u64(it_body[1] & 0xffff) << 32);
+        for (u32 i = 2; i + 1 < count; i += 2) {
+            const u32 offset = it_body[i] & 0xffff;
+            const u32 num = it_body[i + 1] & 0x3fff;
+            if (base + offset + num > Regs::NumRegs) {
+                SkipPacket(header, "it loads registers that do not exist");
+                return;
+            }
+            std::memcpy(&regs.reg_array[base + offset], source + offset, num * sizeof(u32));
+        }
+    };
+    switch (header->type3.opcode) {
+    case PM4ItOpcode::SurfaceSync: // The caches follow every write on their own.
+    case PM4ItOpcode::PreambleCntl:
+        return true;
+    case PM4ItOpcode::CommandProcessorDma: {
+        const auto* cp_dma = reinterpret_cast<const PM4CmdCpDma*>(header);
+        PM4DmaData dma_data{.header = cp_dma->header};
+        dma_data.src_sel = cp_dma->src_sel.Value();
+        dma_data.dst_sel = cp_dma->dst_sel.Value();
+        dma_data.src_addr_lo = cp_dma->src_addr_lo;
+        dma_data.src_addr_hi = cp_dma->src_addr_hi.Value();
+        dma_data.dst_addr_lo = cp_dma->dst_addr_lo;
+        dma_data.dst_addr_hi = cp_dma->dst_addr_hi;
+        std::memcpy(&dma_data.command, &cp_dma->command, sizeof(u32));
+        RunDmaData(&dma_data);
+        return true;
+    }
+    case PM4ItOpcode::CopyData: {
+        const auto* copy_data = reinterpret_cast<const PM4CmdCopyData*>(header);
+        const u32 num_words = copy_data->count_sel.Value() + 1;
+        const auto src_sel = copy_data->src_sel.Value();
+        const auto dst_sel = copy_data->dst_sel.Value();
+        const bool dst_memory = dst_sel == CopyDataDst::MemorySync ||
+                                dst_sel == CopyDataDst::TCL2 || dst_sel == CopyDataDst::MemoryAsync;
+        const bool src_memory = src_sel == CopyDataSrc::Memory || src_sel == CopyDataSrc::TCL2;
+        const auto skip = [&] {
+            SkipPacket(header,
+                       fmt::format("src_sel = {}, dst_sel = {}", u32(src_sel), u32(dst_sel)));
+            return true;
+        };
+        if (dst_memory && (src_memory || src_sel == CopyDataSrc::Gds)) {
+            if (rasterizer) {
+                const bool src_gds = src_sel == CopyDataSrc::Gds;
+                rasterizer->CopyBuffer(copy_data->DstAddress<VAddr>(),
+                                       src_gds ? copy_data->src_addr_lo
+                                               : copy_data->SrcAddress<VAddr>(),
+                                       num_words * sizeof(u32), false, src_gds);
+            }
+            return true;
+        }
+        std::array<u32, 2> data{};
+        if (src_memory) {
+            std::memcpy(data.data(), copy_data->SrcAddress<const void*>(), num_words * sizeof(u32));
+        } else if (src_sel == CopyDataSrc::Immediate) {
+            data = {copy_data->src_addr_lo, copy_data->src_addr_hi};
+        } else if (src_sel == CopyDataSrc::GpuClock) {
+            data = std::bit_cast<std::array<u32, 2>>(GetGpuClock64());
+        } else if (src_sel == CopyDataSrc::MappedRegister &&
+                   copy_data->src_addr_lo + u64(num_words) <= Regs::NumRegs) {
+            std::memcpy(data.data(), &regs.reg_array[copy_data->src_addr_lo],
+                        num_words * sizeof(u32));
+        } else {
+            return skip();
+        }
+        if (dst_memory) {
+            if (rasterizer) {
+                rasterizer->OnFence();
+            }
+            std::memcpy(copy_data->DstAddress<void*>(), data.data(), num_words * sizeof(u32));
+        } else if (dst_sel == CopyDataDst::MappedRegister &&
+                   copy_data->dst_addr_lo + u64(num_words) <= Regs::NumRegs) {
+            std::memcpy(&regs.reg_array[copy_data->dst_addr_lo], data.data(),
+                        num_words * sizeof(u32));
+        } else {
+            return skip();
+        }
+        return true;
+    }
+    case PM4ItOpcode::CondWrite: {
+        const auto* cond_write = reinterpret_cast<const PM4CmdCondWrite*>(header);
+        const bool to_memory = cond_write->write_memory.Value() != 0;
+        if (cond_write->function.Value() > 6 ||
+            (cond_write->poll_memory.Value() == 0 && cond_write->poll_addr_lo >= Regs::NumRegs) ||
+            (!to_memory && cond_write->write_addr_lo >= Regs::NumRegs)) {
+            SkipPacket(header, "unknown test or register");
+            return true;
+        }
+        PM4CmdWaitRegMem test{.header = cond_write->header};
+        test.raw = cond_write->function.Value() | cond_write->poll_memory.Value() << 4;
+        test.poll_addr_lo_raw = cond_write->poll_addr_lo;
+        test.poll_addr_hi = cond_write->poll_addr_hi;
+        test.ref = cond_write->ref;
+        test.mask = cond_write->mask;
+        if (!test.Test(regs.reg_array)) {
+            return true;
+        }
+        if (to_memory) {
+            if (rasterizer) {
+                rasterizer->OnFence();
+            }
+            *std::bit_cast<u32*>((cond_write->write_addr_lo & ~3u) | u64(cond_write->write_addr_hi)
+                                                                         << 32) = cond_write->data;
+        } else {
+            regs.reg_array[cond_write->write_addr_lo] = cond_write->data;
+        }
+        return true;
+    }
+    case PM4ItOpcode::ContextRegRmw: {
+        // Register, the bits to change, their values.
+        const u32 reg = Regs::ContextRegWordOffset + (it_body[0] & 0xffff);
+        if (reg >= Regs::NumRegs) {
+            SkipPacket(header, "it changes a register that does not exist");
+            return true;
+        }
+        auto& value = regs.reg_array[reg];
+        value = (value & ~it_body[1]) | (it_body[2] & it_body[1]);
+        return true;
+    }
+    case PM4ItOpcode::LoadShReg:
+        load_regs(Regs::ShRegWordOffset);
+        return true;
+    case PM4ItOpcode::LoadConfigReg:
+        load_regs(Regs::ConfigRegWordOffset);
+        return true;
+    case PM4ItOpcode::LoadContextReg:
+        load_regs(Regs::ContextRegWordOffset);
+        return true;
+    default:
+        return false;
+    }
+}
+
 Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
     FIBER_ENTER(ccb_task_name);
 
@@ -262,10 +500,20 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
             }
             break;
         }
+        case PM4ItOpcode::LoadConstRam: {
+            // Address, number of words, byte offset into the constant RAM.
+            const u64 size = u64(it_body[2] & 0x7fff) * sizeof(u32);
+            const u64 offset = it_body[3] & 0xffff;
+            if (offset + size > cblock.constants_heap.size()) {
+                SkipPacket(header, "it loads past the end of the constant RAM");
+                break;
+            }
+            std::memcpy(cblock.constants_heap.data() + offset,
+                        std::bit_cast<const void*>(it_body[0] | u64(it_body[1]) << 32), size);
+            break;
+        }
         default:
-            const u32 count = header->type3.NumWords();
-            UNREACHABLE_MSG("Unknown PM4 type 3 opcode {:#x} with count {}",
-                            static_cast<u32>(opcode), count);
+            SkipPacket(header, "not supported by the constant engine");
         }
         ccb = NextPacket(ccb, packet_words);
     }
@@ -288,9 +536,15 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             UNREACHABLE_MSG("Wrong PM4 type {}", type);
             break;
         case 0:
-            UNREACHABLE_MSG("Unimplemented PM4 type 0, base reg: {}, size: {}",
-                            header->type0.base.Value(), header->type0.NumWords());
-            break;
+            // Consecutive registers.
+            if (const u32 base = header->type0.base.Value(), num = header->type0.NumWords();
+                num < dcb.size() && base + num <= Regs::NumRegs) {
+                std::memcpy(&regs.reg_array[base], header + 1, num * sizeof(u32));
+            } else {
+                UNREACHABLE_MSG("Invalid PM4 type 0, base reg: {}, size: {}", base, num);
+            }
+            dcb = NextPacket(dcb, header->type0.NumWords() + 1);
+            continue;
         case 2:
             // Type-2 packet are used for padding purposes
             dcb = NextPacket(dcb, 1);
@@ -386,9 +640,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
 
                     const auto nop_offset = header->type3.count;
                     if (nop_offset == 0x0e || nop_offset == 0x0d || nop_offset == 0x0b) {
-                        ASSERT_MSG(payload[nop_offset] == 0xc0001000,
-                                   "NOP hint is missing in CB setup sequence");
-                        last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
+                        // Without the hint the size comes from the slices and the pitch.
+                        last_cb_extent[col_buf_id].raw =
+                            payload[nop_offset] == 0xc0001000 ? payload[nop_offset + 1] : 0;
                     } else {
                         last_cb_extent[col_buf_id].raw = 0;
                     }
@@ -409,17 +663,15 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
 
                     const auto nop_offset = header->type3.count;
                     if (nop_offset == 0x04) {
-                        ASSERT_MSG(payload[nop_offset] == 0xc0001000,
-                                   "NOP hint is missing in CB setup sequence");
-                        last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
+                        if (payload[nop_offset] == 0xc0001000) {
+                            last_cb_extent[col_buf_id].raw = payload[nop_offset + 1];
+                        }
                     }
                     break;
                 }
                 case ContextRegs::DbZInfo: {
                     if (header->type3.count == 8) {
-                        ASSERT_MSG(payload[20] == 0xc0001000,
-                                   "NOP hint is missing in DB setup sequence");
-                        last_db_extent.raw = payload[21];
+                        last_db_extent.raw = payload[20] == 0xc0001000 ? payload[21] : 0;
                     } else {
                         last_db_extent.raw = 0;
                     }
@@ -656,7 +908,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 const bool ordered_append_enable = (cs_program.dispatch_initiator & (1 << 3));
                 if (ordered_append_enable) {
                     const bool is_per_workgroup = (cs_program.dispatch_initiator & (1 << 4));
-                    ASSERT_MSG(!is_per_workgroup, "ORDERED_APPEND_MODE is per-workgroup");
+                    if (is_per_workgroup) {
+                        SkipPacket(header, "ORDERED_APPEND_MODE is per-workgroup");
+                        break;
+                    }
                 }
                 const auto cmd_address = reinterpret_cast<const void*>(header);
                 rasterizer->ScopeMarker("gfx:{}:DispatchDirect", fmt::make_format_args(cmd_address),
@@ -700,7 +955,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             }
             case PM4ItOpcode::SetBase: {
                 const auto* set_base = reinterpret_cast<const PM4CmdSetBase*>(header);
-                ASSERT(set_base->base_index == PM4CmdSetBase::BaseIndex::DrawIndexIndirPatchTable);
+                if (set_base->base_index != PM4CmdSetBase::BaseIndex::DrawIndexIndirPatchTable) {
+                    SkipPacket(header, "only the base of indirect arguments is used");
+                    break;
+                }
                 indirect_args_addr = set_base->Address<u64>();
                 break;
             }
@@ -736,11 +994,12 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     ASSERT(memory->TryWriteBacking(address, &data, num_bytes));
                 });
                 if (event_eos->command == PM4CmdEventWriteEos::Command::GdsStore) {
-                    ASSERT(event_eos->size == 1);
                     if (rasterizer) {
                         rasterizer->Finish();
-                        const u32 value = rasterizer->ReadDataFromGds(event_eos->gds_index);
-                        *event_eos->Address() = value;
+                        for (u32 i = 0; i < event_eos->size; ++i) {
+                            event_eos->Address()[i] = rasterizer->ReadDataFromGds(
+                                event_eos->gds_index + i * u32(sizeof(u32)));
+                        }
                     }
                 }
                 break;
@@ -760,64 +1019,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
             }
             case PM4ItOpcode::DmaData: {
                 const auto* dma_data = reinterpret_cast<const PM4DmaData*>(header);
-                if (dma_data->dst_addr_lo == 0x3022C || !rasterizer) {
-                    break;
-                }
-                ASSERT(dma_data->command.das == 0);
-                if (dma_data->src_sel == DmaDataSrc::Data && dma_data->dst_sel == DmaDataDst::Gds) {
-                    rasterizer->FillBuffer(dma_data->dst_addr_lo, dma_data->NumBytes(),
-                                           dma_data->data, true);
-                } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                            dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                           dma_data->dst_sel == DmaDataDst::Gds) {
-                    rasterizer->CopyBuffer(dma_data->dst_addr_lo, dma_data->SrcAddress<VAddr>(),
-                                           dma_data->NumBytes(), true, false);
-                } else if (dma_data->src_sel == DmaDataSrc::Data &&
-                           (dma_data->dst_sel == DmaDataDst::Memory ||
-                            dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                    rasterizer->FillBuffer(dma_data->DstAddress<VAddr>(), dma_data->NumBytes(),
-                                           dma_data->data, false);
-                } else if (dma_data->src_sel == DmaDataSrc::Gds &&
-                           (dma_data->dst_sel == DmaDataDst::Memory ||
-                            dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                    rasterizer->CopyBuffer(dma_data->DstAddress<VAddr>(), dma_data->src_addr_lo,
-                                           dma_data->NumBytes(), false, true);
-                } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                            dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                           (dma_data->dst_sel == DmaDataDst::Memory ||
-                            dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                    rasterizer->CopyBuffer(dma_data->DstAddress<VAddr>(),
-                                           dma_data->SrcAddress<VAddr>(), dma_data->NumBytes(),
-                                           false, false);
-                } else {
-                    UNREACHABLE_MSG("WriteData src_sel = {}, dst_sel = {}", u32(dma_data->src_sel),
-                                    u32(dma_data->dst_sel));
-                }
+                RunDmaData(dma_data);
                 break;
             }
             case PM4ItOpcode::WriteData: {
-                const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
-                ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
-                const u32 data_size = (header->type3.count.Value() - 2) * 4;
-                u64* address = write_data->Address<u64*>();
-                if (!write_data->wr_one_addr.Value()) {
-                    if (rasterizer) {
-                        rasterizer->OnFence();
-                    }
-                    std::memcpy(address, write_data->data, data_size);
-                } else {
-                    UNREACHABLE();
-                }
-                break;
-            }
-            case PM4ItOpcode::CopyData: {
-                const auto* copy_data = reinterpret_cast<const PM4CmdCopyData*>(header);
-                LOG_WARNING(Render,
-                            "unhandled IT_COPY_DATA src_sel = {}, dst_sel = {}, "
-                            "count_sel = {}, wr_confirm = {}, engine_sel = {}",
-                            u32(copy_data->src_sel.Value()), u32(copy_data->dst_sel.Value()),
-                            copy_data->count_sel.Value(), copy_data->wr_confirm.Value(),
-                            u32(copy_data->engine_sel.Value()));
+                RunWriteData(header);
                 break;
             }
             case PM4ItOpcode::MemSemaphore: {
@@ -959,9 +1165,16 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 }
                 break;
             }
+            case PM4ItOpcode::Atomic: {
+                while (!RunAtomic(header)) {
+                    YIELD_GFX();
+                }
+                break;
+            }
             default:
-                UNREACHABLE_MSG("Unknown PM4 type 3 opcode {:#x} with count {}",
-                                static_cast<u32>(opcode), count);
+                if (!RunCommonPacket(header)) {
+                    SkipPacket(header, "not supported on the graphics queue");
+                }
             }
             // The size read before running the packet: a flip or an EOP interrupt lets the guest
             // reuse this buffer while we are still on it, so the header may be gone by now.
@@ -1065,29 +1278,11 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             if (dma_data->dst_addr_lo == 0x3022C || !rasterizer) {
                 break;
             }
-            ASSERT(dma_data->command.das == 0);
-            if (dma_data->src_sel == DmaDataSrc::Data && dma_data->dst_sel == DmaDataDst::Gds) {
-                rasterizer->FillBuffer(dma_data->dst_addr_lo, dma_data->NumBytes(), dma_data->data,
-                                       true);
-            } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                        dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                       dma_data->dst_sel == DmaDataDst::Gds) {
-                rasterizer->CopyBuffer(dma_data->dst_addr_lo, dma_data->SrcAddress<VAddr>(),
-                                       dma_data->NumBytes(), true, false);
-            } else if (dma_data->src_sel == DmaDataSrc::Data &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                rasterizer->FillBuffer(dma_data->DstAddress<VAddr>(), dma_data->NumBytes(),
-                                       dma_data->data, false);
-            } else if (dma_data->src_sel == DmaDataSrc::Gds &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                rasterizer->CopyBuffer(dma_data->DstAddress<VAddr>(), dma_data->src_addr_lo,
-                                       dma_data->NumBytes(), false, true);
-            } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                        dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
+            if (dma_data->command.das == 0 &&
+                (dma_data->src_sel == DmaDataSrc::Memory ||
+                 dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
+                (dma_data->dst_sel == DmaDataDst::Memory ||
+                 dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
                 const u32 num_bytes = dma_data->NumBytes();
                 const VAddr src_addr = dma_data->SrcAddress<VAddr>();
                 const VAddr dst_addr = dma_data->DstAddress<VAddr>();
@@ -1101,8 +1296,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                     rasterizer->CopyBuffer(dst_addr, src_addr, num_bytes, false, false);
                 }
             } else {
-                UNREACHABLE_MSG("WriteData src_sel = {}, dst_sel = {}", u32(dma_data->src_sel),
-                                u32(dma_data->dst_sel));
+                RunDmaData(dma_data);
             }
             break;
         }
@@ -1187,17 +1381,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::WriteData: {
-            const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
-            ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
-            const u32 data_size = (header->type3.count.Value() - 2) * 4;
-            if (!write_data->wr_one_addr.Value()) {
-                if (rasterizer) {
-                    rasterizer->OnFence();
-                }
-                std::memcpy(write_data->Address<void*>(), write_data->data, data_size);
-            } else {
-                UNREACHABLE();
-            }
+            RunWriteData(header);
             break;
         }
         case PM4ItOpcode::MemSemaphore: {
@@ -1214,7 +1398,6 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         }
         case PM4ItOpcode::WaitRegMem: {
             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
-            ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
             while (!wait_reg_mem->Test(regs.reg_array)) {
                 YIELD_ASC(vqid);
             }
@@ -1243,9 +1426,16 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             HandleGetLodStats(get_lod);
             break;
         }
+        case PM4ItOpcode::Atomic: {
+            while (!RunAtomic(header)) {
+                YIELD_ASC(vqid);
+            }
+            break;
+        }
         default:
-            UNREACHABLE_MSG("Unknown PM4 type 3 opcode {:#x} with count {}",
-                            static_cast<u32>(opcode), header->type3.NumWords());
+            if (!RunCommonPacket(header)) {
+                SkipPacket(header, "not supported on a compute queue");
+            }
         }
 
         acb = NextPacket(acb, next_dw_off);

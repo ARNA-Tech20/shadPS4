@@ -405,7 +405,10 @@ constexpr void ComputeImageSize(u32 pitch, u32 height, u32 depth, u32 levels, u3
         }
         if (is_block) {
             mip_info.pitch = std::max<u16>(mip_info.pitch * 4, 32u);
-            mip_info.height = std::max<u16>(mip_info.height * 4, 32u);
+            // Tiles are eight blocks high. Linear levels end after their last block, and a larger
+            // height would move the layers of the smallest ones apart.
+            const bool linear = array_mode == AmdGpu::ArrayMode::ArrayLinearAligned;
+            mip_info.height = std::max<u16>(mip_info.height * 4, linear ? 4u : 32u);
         }
         u32 num_slices = mip_d * layers;
         num_slices += (-num_slices) & (mip_thickness - 1);

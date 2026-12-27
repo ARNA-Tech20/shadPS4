@@ -54,6 +54,8 @@ void EmitGetScalarRegister(EmitContext& ctx);
 void EmitSetScalarRegister(EmitContext& ctx);
 void EmitGetVectorRegister(EmitContext& ctx);
 void EmitSetVectorRegister(EmitContext& ctx);
+void EmitSMovRelS(EmitContext& ctx);
+void EmitSMovRelD(EmitContext& ctx);
 void EmitVMovRelS(EmitContext& ctx);
 void EmitVMovRelD(EmitContext& ctx);
 void EmitSetVirtualRegister(EmitContext& ctx);
@@ -108,6 +110,8 @@ Id EmitBufferAtomicAnd32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id addres
 Id EmitBufferAtomicOr32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value);
 Id EmitBufferAtomicXor32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value);
 Id EmitBufferAtomicSwap32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value);
+Id EmitBufferAtomicWrap32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id size,
+                          Id other);
 Id EmitBufferAtomicCmpSwap32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value,
                              Id cmp_value);
 Id EmitBufferAtomicISub64(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value);
@@ -179,6 +183,7 @@ Id EmitSharedAtomicDec64(EmitContext& ctx, IR::Inst* inst, Id offset, Id value);
 Id EmitSharedAtomicISub32(EmitContext& ctx, Id offset, Id value);
 Id EmitSharedAtomicISub64(EmitContext& ctx, Id offset, Id value);
 Id EmitSharedAtomicCmpSwap32(EmitContext& ctx, Id offset, Id value, Id cmp_value);
+Id EmitSharedAtomicWrap32(EmitContext& ctx, Id offset, Id size, Id other);
 Id EmitSharedAtomicCmpSwap64(EmitContext& ctx, Id offset, Id value, Id cmp_value);
 
 Id EmitCompositeConstructU32x2(EmitContext& ctx, IR::Inst* inst, Id e1, Id e2);

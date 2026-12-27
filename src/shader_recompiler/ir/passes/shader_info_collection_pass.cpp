@@ -91,6 +91,7 @@ void Visit(Info& info, const IR::Inst& inst, Profile const& profile) {
     case IR::Opcode::SharedAtomicXor32:
     case IR::Opcode::SharedAtomicExchange32:
     case IR::Opcode::SharedAtomicCmpSwap32:
+    case IR::Opcode::SharedAtomicWrap32:
         RecordSharedMemInfo(info, inst, IR::Type::U32);
         break;
     case IR::Opcode::SharedAtomicIAdd64:

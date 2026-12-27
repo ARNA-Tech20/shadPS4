@@ -568,6 +568,10 @@ void PatchGlobalDataShareAccess(IR::Inst& inst, Info& info, Descriptors& descrip
         inst.ReplaceUsesWith(
             ir.BufferAtomicCmpSwap(handle, address_atomic, inst.Arg(1), inst.Arg(2), {}));
         break;
+    case IR::Opcode::SharedAtomicWrap32:
+        inst.ReplaceUsesWith(
+            ir.BufferAtomicWrap(handle, address_atomic, inst.Arg(1), inst.Arg(2), {}));
+        break;
     case IR::Opcode::LoadSharedU16: {
         inst.ReplaceUsesWith(ir.LoadBufferU16(handle, address_words, {}));
         buffer.used_types |= IR::Type::U16;

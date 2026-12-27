@@ -157,6 +157,16 @@ void IREmitter::SetVectorReg(IR::VectorReg reg, const U32F32& value) {
     Inst(Opcode::SetVectorRegister, reg, value_typed);
 }
 
+U32 IREmitter::SMovRelS(IR::ScalarReg reg, const U32& m0) {
+    ASSERT(reg < IR::ScalarReg::Max);
+    return Inst<U32>(Opcode::SMovRelS, reg, m0);
+}
+
+void IREmitter::SMovRelD(IR::ScalarReg reg, const U32& value, const U32& m0) {
+    ASSERT(reg < IR::ScalarReg::Max);
+    Inst(Opcode::SMovRelD, reg, value, m0);
+}
+
 U32 IREmitter::VMovRelS(IR::VectorReg reg, const U32& m0) {
     ASSERT(reg < IR::VectorReg::Max);
     return Inst<U32>(Opcode::VMovRelS, reg, m0);
@@ -459,6 +469,11 @@ U32U64 IREmitter::SharedAtomicCmpSwap(const U32& address, const U32U64& value,
     }
 }
 
+U32 IREmitter::SharedAtomicWrap(const U32& address, const U32& size, const U32& other,
+                                bool is_gds) {
+    return Inst<U32>(Opcode::SharedAtomicWrap32, Flags{is_gds}, address, size, other);
+}
+
 U32 IREmitter::SharedAtomicInc(const U32& address, const U32& data, bool is_gds) {
     return Inst<U32>(Opcode::SharedAtomicInc32, Flags{is_gds}, address, data);
 }
@@ -735,6 +750,11 @@ Value IREmitter::BufferAtomicCmpSwap(const Value& handle, const Value& address, 
     default:
         ThrowInvalidType(vdata.Type());
     }
+}
+
+Value IREmitter::BufferAtomicWrap(const Value& handle, const Value& address, const Value& size,
+                                  const Value& other, BufferInstInfo info) {
+    return Inst(Opcode::BufferAtomicWrap32, Flags{info}, handle, address, size, other);
 }
 
 Value IREmitter::BufferAtomicFCmpSwap(const Value& handle, const Value& address, const Value& vdata,

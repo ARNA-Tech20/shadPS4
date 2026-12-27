@@ -126,6 +126,7 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
 
         // VOP1
     case Opcode::V_MOV_B32:
+    case Opcode::V_MOV_FED_B32:
         return V_MOV(inst);
     case Opcode::V_READFIRSTLANE_B32:
         return V_READFIRSTLANE_B32(inst);
@@ -247,6 +248,8 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_FREXP_EXP_I32_F32(inst);
     case Opcode::V_FREXP_MANT_F32:
         return V_FREXP_MANT_F32(inst);
+    case Opcode::V_CLREXCP: // There are no exceptions to clear.
+        return;
     case Opcode::V_MOVRELD_B32:
         return V_MOVRELD_B32(inst);
     case Opcode::V_MOVRELS_B32:
@@ -771,6 +774,14 @@ void Translator::EmitVectorAlu(const GcnInst& inst) {
         return V_SAD(8, 0, true, inst);
     case Opcode::V_SAD_U32:
         return V_SAD_U32(inst);
+    case Opcode::V_QSAD_PK_U16_U8:
+        return V_QSAD(false, true, inst);
+    case Opcode::V_MQSAD_PK_U16_U8:
+        return V_QSAD(true, true, inst);
+    case Opcode::V_MQSAD_U32_U8:
+        return V_QSAD(true, false, inst);
+    case Opcode::V_TRIG_PREOP_F64:
+        return V_TRIG_PREOP_F64(inst);
     case Opcode::V_DIV_SCALE_F32:
         return V_DIV_SCALE_F32(inst);
     case Opcode::V_DIV_SCALE_F64:
@@ -1950,10 +1961,7 @@ void Translator::V_MULLIT_F32(const GcnInst& inst) {
     SetDst(inst.dst[0], IR::F32{ir.Select(is_lit, LegacyMul(src0, src1), min_val)});
 }
 
-void Translator::V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& inst) {
-    const IR::U32 src0{GetSrc(inst.src[0])};
-    const IR::U32 src1{GetSrc(inst.src[1])};
-    const IR::U32 src2{GetSrc(inst.src[2])};
+IR::U32 Translator::SumAbsDiff(const IR::U32& src0, const IR::U32& src1, u32 width, bool masked) {
     IR::U32 sum{ir.Imm32(0u)};
     for (u32 offset = 0; offset < 32; offset += width) {
         const IR::U32 lhs{ir.BitFieldExtract(src0, ir.Imm32(offset), ir.Imm32(width))};
@@ -1966,10 +1974,59 @@ void Translator::V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& 
         }
         sum = ir.IAdd(sum, difference);
     }
+    return sum;
+}
+
+void Translator::V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& inst) {
+    const IR::U32 src2{GetSrc(inst.src[2])};
+    IR::U32 sum{SumAbsDiff(GetSrc(inst.src[0]), GetSrc(inst.src[1]), width, masked)};
     if (result_shift != 0) {
         sum = ir.ShiftLeftLogical(sum, ir.Imm32(result_shift));
     }
     SetDst(inst.dst[0], ir.IAdd(sum, src2));
+}
+
+void Translator::V_QSAD(bool masked, bool packed, const GcnInst& inst) {
+    // Compares four bytes with those at four places of a seven byte window, one byte apart.
+    const IR::Value window = ir.UnpackUint2x32(GetSrc64(inst.src[0]));
+    const IR::U32 low{ir.CompositeExtract(window, 0)};
+    const IR::U32 high{ir.CompositeExtract(window, 1)};
+    const IR::U32 reference{GetSrc(inst.src[1])};
+    std::array<IR::U32, 4> sums;
+    for (u32 i = 0; i < 4; ++i) {
+        const IR::U32 bytes =
+            i == 0 ? low
+                   : IR::U32{ir.BitwiseOr(ir.ShiftRightLogical(low, ir.Imm32(i * 8)),
+                                          ir.ShiftLeftLogical(high, ir.Imm32(32 - i * 8)))};
+        sums[i] = SumAbsDiff(bytes, reference, 8, masked);
+    }
+    if (!packed) {
+        // Four full dwords, added to the four in the last source.
+        const IR::VectorReg dst{inst.dst[0].code};
+        for (u32 i = 0; i < 4; ++i) {
+            InstOperand operand = inst.src[2];
+            if (operand.field == OperandField::VectorGPR ||
+                operand.field == OperandField::ScalarGPR) {
+                operand.code += i;
+            } else if (i != 0) {
+                continue; // The upper dwords of an inline constant are zero.
+            }
+            sums[i] = ir.IAdd(sums[i], GetSrc(operand));
+        }
+        for (u32 i = 0; i < 4; ++i) {
+            ir.SetVectorReg(dst + i, sums[i]);
+        }
+        return;
+    }
+    const IR::Value accumulator = ir.UnpackUint2x32(GetSrc64(inst.src[2]));
+    std::array<IR::U32, 2> result;
+    for (u32 i = 0; i < 2; ++i) {
+        const IR::U32 half{ir.CompositeExtract(accumulator, i)};
+        const IR::U32 first = ir.IAdd(sums[i * 2], half);
+        const IR::U32 second = ir.IAdd(sums[i * 2 + 1], ir.ShiftRightLogical(half, ir.Imm32(16u)));
+        result[i] = ir.BitFieldInsert(first, second, ir.Imm32(16u), ir.Imm32(16u));
+    }
+    SetDst64(inst.dst[0], ir.PackUint2x32(ir.CompositeConstruct(result[0], result[1])));
 }
 
 void Translator::V_DIV_SCALE_F32(const GcnInst& inst) {
@@ -2021,18 +2078,65 @@ void Translator::V_DIV_FIXUP_F64(const GcnInst& inst) {
              SelectF64(special, IR::F64{ir.FPDiv(numerator, denominator)}, signed_quotient));
 }
 
-void Translator::V_LDEXP_F64(const GcnInst& inst) {
-    const IR::F64 src0{GetSrc64<IR::F64>(inst.src[0])};
+IR::F64 Translator::ScaleF64(const IR::F64& value, const IR::U32& power) {
     // Scale in two steps, a single power of two cannot reach the whole range.
-    const IR::U32 exponent{
-        ir.IMax(ir.IMin(GetSrc(inst.src[1]), ir.Imm32(2046), true), ir.Imm32(-2044), true)};
+    const IR::U32 exponent{ir.IMax(ir.IMin(power, ir.Imm32(2046), true), ir.Imm32(-2044), true)};
     const IR::U32 first{ir.ShiftRightArithmetic(exponent, ir.Imm32(1))};
     const IR::U32 second{ir.ISub(exponent, first)};
     const auto power_of_two = [&](const IR::U32& exp) {
         const IR::U32 hi{ir.ShiftLeftLogical(ir.IAdd(exp, ir.Imm32(1023)), ir.Imm32(20))};
         return ir.PackDouble2x32(ir.CompositeConstruct(ir.Imm32(0u), hi));
     };
-    SetDst64(inst.dst[0], ir.FPMul(ir.FPMul(src0, power_of_two(first)), power_of_two(second)));
+    return IR::F64{ir.FPMul(ir.FPMul(value, power_of_two(first)), power_of_two(second))};
+}
+
+void Translator::V_LDEXP_F64(const GcnInst& inst) {
+    SetDst64(inst.dst[0], ScaleF64(GetSrc64<IR::F64>(inst.src[0]), GetSrc(inst.src[1])));
+}
+
+void Translator::V_TRIG_PREOP_F64(const GcnInst& inst) {
+    // The bits of 2 / PI after the point. A segment is the 53 of them that matter for an angle as
+    // large as the first source.
+    static constexpr std::array<u32, 38> TwoByPi = {
+        0xa2f9836e, 0x4e441529, 0xfc2757d1, 0xf534ddc0, 0xdb629599, 0x3c439041, 0xfe5163ab,
+        0xdebbc561, 0xb7246e3a, 0x424dd2e0, 0x06492eea, 0x09d1921c, 0xfe1deb1c, 0xb129a73e,
+        0xe88235f5, 0x2ebb4484, 0xe99c7026, 0xb45f7e41, 0x3991d639, 0x835339f4, 0x9c845f8b,
+        0xbdf9283b, 0x1ff897ff, 0xde05980f, 0xef2f118b, 0x5a0a6d1f, 0x6d367ecf, 0x27cb09b7,
+        0x4f463f66, 0x9e5fea2d, 0x7527bac7, 0xebe5f17b, 0x3d0739f7, 0x8a5292ea, 0x6bfb5fb1,
+        0x1f8d5d08, 0x56033046, 0xfc7b6bab,
+    };
+    const IR::Value angle = ir.UnpackDouble2x32(GetSrc64<IR::F64>(inst.src[0]));
+    const IR::U32 exponent =
+        ir.BitFieldExtract(IR::U32{ir.CompositeExtract(angle, 1)}, ir.Imm32(20u), ir.Imm32(11u));
+    const IR::U32 segment = ir.BitwiseAnd(GetSrc(inst.src[1]), ir.Imm32(31u));
+    const IR::U32 extra = ir.IMax(ir.ISub(exponent, ir.Imm32(1077u)), ir.Imm32(0u), true);
+    const IR::U32 shift = ir.IAdd(IR::U32{ir.IMul(segment, ir.Imm32(53u))}, extra);
+    const IR::U32 index = ir.ShiftRightLogical(shift, ir.Imm32(5u));
+    const IR::U32 bit = ir.BitwiseAnd(shift, ir.Imm32(31u));
+
+    // Three words from the table, zero past its end.
+    std::array<IR::U32, 3> words{ir.Imm32(0u), ir.Imm32(0u), ir.Imm32(0u)};
+    for (u32 i = 0; i + 2 < TwoByPi.size(); ++i) {
+        const IR::U1 here = ir.IEqual(index, ir.Imm32(i));
+        for (u32 word = 0; word < 3; ++word) {
+            words[word] = IR::U32{ir.Select(here, ir.Imm32(TwoByPi[i + word]), words[word])};
+        }
+    }
+    const auto shifted = [&](const IR::U32& high, const IR::U32& low) {
+        // A shift by 32 in two parts, which shifts by nothing when the bit is zero.
+        const IR::U32 rest = ir.ShiftRightLogical(ir.ShiftRightLogical(low, ir.Imm32(1u)),
+                                                  ir.ISub(ir.Imm32(31u), bit));
+        return IR::U32{ir.BitwiseOr(ir.ShiftLeftLogical(high, bit), rest)};
+    };
+    const IR::U32 high = shifted(words[0], words[1]);
+    const IR::U32 low = shifted(words[1], words[2]);
+    // Their first 53 bits: 32 and 21.
+    const IR::F64 upper{ir.ConvertUToF(64, 32, high)};
+    const IR::F64 lower{ir.ConvertUToF(64, 32, ir.ShiftRightLogical(low, ir.Imm32(11u)))};
+    const IR::F64 bits{ir.FPAdd(ir.FPMul(upper, IR::F64{ir.Imm64(2097152.0)}), lower)};
+    const IR::U32 bias{ir.Select(ir.IGreaterThanEqual(exponent, ir.Imm32(1968u), false),
+                                 ir.Imm32(128u - 53u), ir.Imm32(0u - 53u))};
+    SetDst64(inst.dst[0], ScaleF64(bits, ir.ISub(bias, shift)));
 }
 
 void Translator::V_SAD_U32(const GcnInst& inst) {

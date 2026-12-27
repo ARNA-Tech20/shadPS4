@@ -35,12 +35,7 @@ bool GcnInst::IsConditionalBranch() const {
     case Opcode::S_CBRANCH_EXECZ:
     case Opcode::S_CBRANCH_EXECNZ:
         return true;
-    case Opcode::S_CBRANCH_CDBGSYS:
-    case Opcode::S_CBRANCH_CDBGUSER:
-    case Opcode::S_CBRANCH_CDBGSYS_OR_USER:
-    case Opcode::S_CBRANCH_CDBGSYS_AND_USER:
-        UNIMPLEMENTED();
-        return true;
+    // Those on the state of a debugger, S_CBRANCH_CDBG*, never branch without one.
     default:
         break;
     }

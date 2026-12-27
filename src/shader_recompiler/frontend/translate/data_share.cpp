@@ -149,6 +149,88 @@ void Translator::EmitDataShare(const GcnInst& inst) {
         return DS_CMPST(64, false, inst);
     case Opcode::DS_CMPST_RTN_B64:
         return DS_CMPST(64, true, inst);
+    case Opcode::DS_CMPST_F64:
+        return DS_CMPST(64, false, inst);
+    case Opcode::DS_CMPST_RTN_F64:
+        return DS_CMPST(64, true, inst);
+    case Opcode::DS_MIN_F64:
+        return DS_OP<IR::U64>(inst, AtomicOp::Fmin, false);
+    case Opcode::DS_MIN_RTN_F64:
+        return DS_OP<IR::U64>(inst, AtomicOp::Fmin, true);
+    case Opcode::DS_MAX_F64:
+        return DS_OP<IR::U64>(inst, AtomicOp::Fmax, false);
+    case Opcode::DS_MAX_RTN_F64:
+        return DS_OP<IR::U64>(inst, AtomicOp::Fmax, true);
+    case Opcode::DS_WRXCHG2_RTN_B64:
+        return DS_WRXCHG2_RTN_B64(inst, false);
+    case Opcode::DS_WRXCHG2ST64_RTN_B64:
+        return DS_WRXCHG2_RTN_B64(inst, true);
+    case Opcode::DS_WRAP_RTN_B32:
+        return DS_WRAP_RTN_B32(inst);
+    case Opcode::DS_CONDXCHG32_RTN_B64:
+        return DS_CONDXCHG32_RTN(inst, 2);
+    case Opcode::DS_CONDXCHG32_RTN_B128:
+        return DS_CONDXCHG32_RTN(inst, 4);
+    case Opcode::DS_ADD_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Add);
+    case Opcode::DS_ADD_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Add);
+    case Opcode::DS_SUB_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Sub);
+    case Opcode::DS_SUB_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Sub);
+    case Opcode::DS_RSUB_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::RSub);
+    case Opcode::DS_RSUB_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::RSub);
+    case Opcode::DS_INC_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Inc);
+    case Opcode::DS_INC_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Inc);
+    case Opcode::DS_DEC_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Dec);
+    case Opcode::DS_DEC_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Dec);
+    case Opcode::DS_MIN_SRC2_I32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Smin);
+    case Opcode::DS_MIN_SRC2_I64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Smin);
+    case Opcode::DS_MAX_SRC2_I32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Smax);
+    case Opcode::DS_MAX_SRC2_I64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Smax);
+    case Opcode::DS_MIN_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Umin);
+    case Opcode::DS_MIN_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Umin);
+    case Opcode::DS_MAX_SRC2_U32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Umax);
+    case Opcode::DS_MAX_SRC2_U64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Umax);
+    case Opcode::DS_AND_SRC2_B32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::And);
+    case Opcode::DS_AND_SRC2_B64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::And);
+    case Opcode::DS_OR_SRC2_B32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Or);
+    case Opcode::DS_OR_SRC2_B64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Or);
+    case Opcode::DS_XOR_SRC2_B32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Xor);
+    case Opcode::DS_XOR_SRC2_B64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Xor);
+    case Opcode::DS_WRITE_SRC2_B32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Swap);
+    case Opcode::DS_WRITE_SRC2_B64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Swap);
+    case Opcode::DS_MIN_SRC2_F32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Fmin);
+    case Opcode::DS_MIN_SRC2_F64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Fmin);
+    case Opcode::DS_MAX_SRC2_F32:
+        return DS_SRC2<IR::U32>(inst, AtomicOp::Fmax);
+    case Opcode::DS_MAX_SRC2_F64:
+        return DS_SRC2<IR::U64>(inst, AtomicOp::Fmax);
     case Opcode::DS_SWIZZLE_B32:
         return DS_SWIZZLE_B32(inst);
     case Opcode::DS_READ_B32:
@@ -227,6 +309,82 @@ void Translator::V_WRITELANE_B32(const GcnInst& inst) {
 // DS
 
 template <typename T>
+T Translator::SharedAtomic(AtomicOp op, const IR::U32& addr_offset, const T& data, bool is_gds) {
+    switch (op) {
+    case AtomicOp::Add:
+        return ir.SharedAtomicIAdd(addr_offset, data, is_gds);
+    case AtomicOp::Umin:
+        return ir.SharedAtomicIMin(addr_offset, data, false, is_gds);
+    case AtomicOp::Smin:
+        return ir.SharedAtomicIMin(addr_offset, data, true, is_gds);
+    case AtomicOp::Umax:
+        return ir.SharedAtomicIMax(addr_offset, data, false, is_gds);
+    case AtomicOp::Smax:
+        return ir.SharedAtomicIMax(addr_offset, data, true, is_gds);
+    case AtomicOp::And:
+        return ir.SharedAtomicAnd(addr_offset, data, is_gds);
+    case AtomicOp::Or:
+        return ir.SharedAtomicOr(addr_offset, data, is_gds);
+    case AtomicOp::Xor:
+        return ir.SharedAtomicXor(addr_offset, data, is_gds);
+    case AtomicOp::Sub:
+        return ir.SharedAtomicISub(addr_offset, data, is_gds);
+    case AtomicOp::Swap:
+        if constexpr (std::is_same_v<T, IR::U32>) {
+            return ir.SharedAtomicSwap(addr_offset, data, is_gds);
+        } else {
+            const IR::Value halves = ir.UnpackUint2x32(data);
+            const IR::U32 high_address = ir.IAdd(addr_offset, ir.Imm32(4u));
+            const IR::U32 low =
+                ir.SharedAtomicSwap(addr_offset, IR::U32{ir.CompositeExtract(halves, 0)}, is_gds);
+            const IR::U32 high =
+                ir.SharedAtomicSwap(high_address, IR::U32{ir.CompositeExtract(halves, 1)}, is_gds);
+            return ir.PackUint2x32(ir.CompositeConstruct(low, high));
+        }
+    case AtomicOp::RSub: {
+        // MEM = DATA - MEM = ~MEM + DATA + 1. Split in two like DS_MSKOR.
+        const auto imm = [this](u64 value) -> T {
+            if constexpr (std::is_same_v<T, IR::U32>) {
+                return ir.Imm32(static_cast<u32>(value));
+            } else {
+                return ir.Imm64(value);
+            }
+        };
+        const T original{ir.SharedAtomicXor(addr_offset, imm(~0ULL), is_gds)};
+        static_cast<void>(ir.SharedAtomicIAdd(addr_offset, T{ir.IAdd(data, imm(1ULL))}, is_gds));
+        return original;
+    }
+    case AtomicOp::Inc:
+        return ir.SharedAtomicInc(addr_offset, data, is_gds);
+    case AtomicOp::Dec:
+        return ir.SharedAtomicDec(addr_offset, data, is_gds);
+    case AtomicOp::Fmin:
+    case AtomicOp::Fmax: {
+        const bool is_min = op == AtomicOp::Fmin;
+        if constexpr (std::is_same_v<T, IR::U32>) {
+            const IR::F32 value = ir.BitCast<IR::F32>(data);
+            return ir.BitCast<IR::U32>(
+                IR::F32{is_min ? ir.SharedAtomicFMin(addr_offset, value, is_gds)
+                               : ir.SharedAtomicFMax(addr_offset, value, is_gds)});
+        } else {
+            return AtomicFMinMax64(
+                data, is_min,
+                [&](const IR::U64& value) {
+                    return is_min ? ir.SharedAtomicIMax(addr_offset, value, false, is_gds)
+                                  : ir.SharedAtomicIMin(addr_offset, value, false, is_gds);
+                },
+                [&](const IR::U64& value) {
+                    return is_min ? ir.SharedAtomicIMin(addr_offset, value, true, is_gds)
+                                  : ir.SharedAtomicIMax(addr_offset, value, true, is_gds);
+                });
+        }
+    }
+    default:
+        UNREACHABLE();
+    }
+}
+
+template <typename T>
 void Translator::DS_OP(const GcnInst& inst, AtomicOp op, bool rtn) {
     const bool is_gds = inst.control.ds.gds;
     const IR::U32 addr{GetSrc(inst.src[0])};
@@ -240,60 +398,7 @@ void Translator::DS_OP(const GcnInst& inst, AtomicOp op, bool rtn) {
     const IR::U32 offset =
         ir.Imm32((u32(inst.control.ds.offset1) << 8u) + u32(inst.control.ds.offset0));
     const IR::U32 addr_offset = ir.IAdd(addr, offset);
-    const T original_val = [&] -> T {
-        switch (op) {
-        case AtomicOp::Add:
-            return ir.SharedAtomicIAdd(addr_offset, data, is_gds);
-        case AtomicOp::Umin:
-            return ir.SharedAtomicIMin(addr_offset, data, false, is_gds);
-        case AtomicOp::Smin:
-            return ir.SharedAtomicIMin(addr_offset, data, true, is_gds);
-        case AtomicOp::Umax:
-            return ir.SharedAtomicIMax(addr_offset, data, false, is_gds);
-        case AtomicOp::Smax:
-            return ir.SharedAtomicIMax(addr_offset, data, true, is_gds);
-        case AtomicOp::And:
-            return ir.SharedAtomicAnd(addr_offset, data, is_gds);
-        case AtomicOp::Or:
-            return ir.SharedAtomicOr(addr_offset, data, is_gds);
-        case AtomicOp::Xor:
-            return ir.SharedAtomicXor(addr_offset, data, is_gds);
-        case AtomicOp::Sub:
-            return ir.SharedAtomicISub(addr_offset, data, is_gds);
-        case AtomicOp::Swap:
-            if constexpr (std::is_same_v<T, IR::U32>) {
-                return ir.SharedAtomicSwap(addr_offset, data, is_gds);
-            } else {
-                const IR::Value halves = ir.UnpackUint2x32(data);
-                const IR::U32 high_address = ir.IAdd(addr_offset, ir.Imm32(4u));
-                const IR::U32 low = ir.SharedAtomicSwap(
-                    addr_offset, IR::U32{ir.CompositeExtract(halves, 0)}, is_gds);
-                const IR::U32 high = ir.SharedAtomicSwap(
-                    high_address, IR::U32{ir.CompositeExtract(halves, 1)}, is_gds);
-                return ir.PackUint2x32(ir.CompositeConstruct(low, high));
-            }
-        case AtomicOp::RSub: {
-            // MEM = DATA - MEM = ~MEM + DATA + 1. Split in two like DS_MSKOR.
-            const auto imm = [this](u64 value) -> T {
-                if constexpr (std::is_same_v<T, IR::U32>) {
-                    return ir.Imm32(static_cast<u32>(value));
-                } else {
-                    return ir.Imm64(value);
-                }
-            };
-            const T original{ir.SharedAtomicXor(addr_offset, imm(~0ULL), is_gds)};
-            static_cast<void>(
-                ir.SharedAtomicIAdd(addr_offset, T{ir.IAdd(data, imm(1ULL))}, is_gds));
-            return original;
-        }
-        case AtomicOp::Inc:
-            return ir.SharedAtomicInc(addr_offset, data, is_gds);
-        case AtomicOp::Dec:
-            return ir.SharedAtomicDec(addr_offset, data, is_gds);
-        default:
-            UNREACHABLE();
-        }
-    }();
+    const T original_val = SharedAtomic<T>(op, addr_offset, data, is_gds);
     if (rtn) {
         if constexpr (std::is_same_v<T, IR::U32>) {
             SetDst(inst.dst[0], original_val);
@@ -301,6 +406,31 @@ void Translator::DS_OP(const GcnInst& inst, AtomicOp op, bool rtn) {
             SetDst64(inst.dst[0], original_val);
         }
     }
+}
+
+template <typename T>
+void Translator::DS_SRC2(const GcnInst& inst, AtomicOp op) {
+    // Like DS_OP with the data in shared memory too, at a distance from the address.
+    const bool is_gds = inst.control.ds.gds;
+    const u32 offset1 = inst.control.ds.offset1;
+    IR::U32 address{GetSrc(inst.src[0])};
+    IR::U32 data_address;
+    if ((offset1 & 0x80) != 0) {
+        const IR::U32 distance = ir.ShiftRightArithmetic(address, ir.Imm32(17u));
+        address = ir.BitwiseAnd(address, ir.Imm32(0x1FFFFu));
+        data_address = ir.IAdd(address, ir.ShiftLeftLogical(distance, ir.Imm32(2u)));
+    } else {
+        // A signed number of dwords in fifteen bits.
+        const u32 bits = (offset1 << 8u) | inst.control.ds.offset0;
+        const s32 distance = static_cast<s32>(bits << 17u) >> 17;
+        data_address = ir.IAdd(address, ir.Imm32(distance * 4));
+    }
+    constexpr int bit_size = std::is_same_v<T, IR::U32> ? 32 : 64;
+    const T data{ir.LoadShared(bit_size, false, data_address, is_gds)};
+    if (op == AtomicOp::Swap) {
+        return ir.WriteShared(bit_size, data, address, is_gds);
+    }
+    static_cast<void>(SharedAtomic<T>(op, address, data, is_gds));
 }
 
 void Translator::DS_OP_F32(const GcnInst& inst, AtomicOp op, bool rtn) {
@@ -364,6 +494,54 @@ void Translator::DS_WRXCHG2_RTN_B32(const GcnInst& inst, bool stride64) {
     const IR::U32 old1 = ir.SharedAtomicSwap(address1, data1, is_gds);
     ir.SetVectorReg(dst, old0);
     ir.SetVectorReg(dst + 1, old1);
+}
+
+void Translator::DS_WRXCHG2_RTN_B64(const GcnInst& inst, bool stride64) {
+    const bool is_gds = inst.control.ds.gds;
+    const u32 stride = stride64 ? 512u : 8u;
+    const IR::U32 address{GetSrc(inst.src[0])};
+    const std::array offsets{u32(inst.control.ds.offset0), u32(inst.control.ds.offset1)};
+    const std::array data{GetSrc64(inst.src[1]), GetSrc64(inst.src[2])};
+    const IR::VectorReg dst{inst.dst[0].code};
+    std::array<IR::U64, 2> old;
+    for (u32 i = 0; i < 2; ++i) {
+        old[i] = SharedAtomic<IR::U64>(
+            AtomicOp::Swap, ir.IAdd(address, ir.Imm32(offsets[i] * stride)), data[i], is_gds);
+    }
+    for (u32 i = 0; i < 4; ++i) {
+        ir.SetVectorReg(dst + i,
+                        IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(old[i / 2]), i % 2)});
+    }
+}
+
+void Translator::DS_WRAP_RTN_B32(const GcnInst& inst) {
+    const IR::U32 offset =
+        ir.Imm32((u32(inst.control.ds.offset1) << 8u) + u32(inst.control.ds.offset0));
+    const IR::U32 address = ir.IAdd(GetSrc(inst.src[0]), offset);
+    SetDst(inst.dst[0], ir.SharedAtomicWrap(address, GetSrc(inst.src[1]), GetSrc(inst.src[2]),
+                                            inst.control.ds.gds));
+}
+
+void Translator::DS_CONDXCHG32_RTN(const GcnInst& inst, u32 num_dwords) {
+    // Writes the dwords with their highest bit set, without that bit. Split in two like DS_MSKOR.
+    const bool is_gds = inst.control.ds.gds;
+    const u32 offset = (inst.control.ds.offset1 << 8u) + inst.control.ds.offset0;
+    const IR::U32 address{GetSrc(inst.src[0])};
+    const IR::VectorReg data{inst.src[1].code};
+    const IR::VectorReg dst{inst.dst[0].code};
+    boost::container::static_vector<IR::U32, 4> old;
+    for (u32 i = 0; i < num_dwords; ++i) {
+        const IR::U32 dword_address = ir.IAdd(address, ir.Imm32(offset + i * 4));
+        const IR::U32 value = ir.GetVectorReg(data + i);
+        const IR::U32 written = ir.ShiftRightArithmetic(value, ir.Imm32(31u));
+        old.push_back(
+            IR::U32{ir.SharedAtomicAnd(dword_address, IR::U32{ir.BitwiseNot(written)}, is_gds)});
+        const IR::U32 bits = ir.BitwiseAnd(ir.BitwiseAnd(value, ir.Imm32(0x7FFFFFFFu)), written);
+        static_cast<void>(ir.SharedAtomicOr(dword_address, bits, is_gds));
+    }
+    for (u32 i = 0; i < num_dwords; ++i) {
+        ir.SetVectorReg(dst + i, old[i]);
+    }
 }
 
 void Translator::DS_READ_B8(const GcnInst& inst, bool is_signed) {

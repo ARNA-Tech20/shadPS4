@@ -64,6 +64,31 @@ static Id SharedAtomicB32(EmitContext& ctx, Id offset, Id value, AtomicFunc atom
     return (ctx.*atomic_func)(type, pointer, scope, semantics, value);
 }
 
+/// Replaces a value in memory with a function of itself the host has no instruction for.
+template <typename Func>
+static Id AtomicUpdate(EmitContext& ctx, Id type, Id pointer, std::pair<Id, Id> args,
+                       Func&& new_value) {
+    const auto [scope, semantics]{args};
+    const Id header_label{ctx.OpLabel()};
+    const Id body_label{ctx.OpLabel()};
+    const Id continue_label{ctx.OpLabel()};
+    const Id merge_label{ctx.OpLabel()};
+    ctx.OpBranch(header_label);
+    ctx.AddLabel(header_label);
+    ctx.OpLoopMerge(merge_label, continue_label, spv::LoopControlMask::MaskNone);
+    ctx.OpBranch(body_label);
+    ctx.AddLabel(body_label);
+    const Id old_value = ctx.OpAtomicLoad(type, pointer, scope, semantics);
+    const Id found = ctx.OpAtomicCompareExchange(type, pointer, scope, semantics, semantics,
+                                                 new_value(old_value), old_value);
+    const Id done = ctx.OpIEqual(ctx.U1[1], found, old_value);
+    ctx.OpBranchConditional(done, merge_label, continue_label);
+    ctx.AddLabel(continue_label);
+    ctx.OpBranch(header_label);
+    ctx.AddLabel(merge_label);
+    return old_value;
+}
+
 /// Atomic increment and decrement of the guest wrap around at a value given by the shader:
 /// INC: MEM = (MEM >= DATA) ? 0 : MEM + 1
 /// DEC: MEM = (MEM == 0 || MEM > DATA) ? DATA : MEM - 1
@@ -78,34 +103,24 @@ static Id AtomicIncDec(EmitContext& ctx, Id type, Id pointer, std::pair<Id, Id> 
     }
     const Id zero = is_64 ? ctx.Constant(type, u64{0}) : ctx.u32_zero_value;
     const Id one = is_64 ? ctx.Constant(type, u64{1}) : ctx.u32_one_value;
-
-    const Id header_label{ctx.OpLabel()};
-    const Id body_label{ctx.OpLabel()};
-    const Id continue_label{ctx.OpLabel()};
-    const Id merge_label{ctx.OpLabel()};
-    ctx.OpBranch(header_label);
-    ctx.AddLabel(header_label);
-    ctx.OpLoopMerge(merge_label, continue_label, spv::LoopControlMask::MaskNone);
-    ctx.OpBranch(body_label);
-    ctx.AddLabel(body_label);
-    const Id old_value = ctx.OpAtomicLoad(type, pointer, scope, semantics);
-    Id new_value{};
-    if (is_inc) {
-        const Id wraps = ctx.OpUGreaterThanEqual(ctx.U1[1], old_value, value);
-        new_value = ctx.OpSelect(type, wraps, zero, ctx.OpIAdd(type, old_value, one));
-    } else {
+    return AtomicUpdate(ctx, type, pointer, args, [&](Id old_value) {
+        if (is_inc) {
+            const Id wraps = ctx.OpUGreaterThanEqual(ctx.U1[1], old_value, value);
+            return ctx.OpSelect(type, wraps, zero, ctx.OpIAdd(type, old_value, one));
+        }
         const Id wraps = ctx.OpLogicalOr(ctx.U1[1], ctx.OpIEqual(ctx.U1[1], old_value, zero),
                                          ctx.OpUGreaterThan(ctx.U1[1], old_value, value));
-        new_value = ctx.OpSelect(type, wraps, value, ctx.OpISub(type, old_value, one));
-    }
-    const Id found = ctx.OpAtomicCompareExchange(type, pointer, scope, semantics, semantics,
-                                                 new_value, old_value);
-    const Id done = ctx.OpIEqual(ctx.U1[1], found, old_value);
-    ctx.OpBranchConditional(done, merge_label, continue_label);
-    ctx.AddLabel(continue_label);
-    ctx.OpBranch(header_label);
-    ctx.AddLabel(merge_label);
-    return old_value;
+        return ctx.OpSelect(type, wraps, value, ctx.OpISub(type, old_value, one));
+    });
+}
+
+/// MEM = MEM >= size ? MEM - size : MEM + other
+static Id AtomicWrap(EmitContext& ctx, Id pointer, std::pair<Id, Id> args, Id size, Id other) {
+    const Id type = ctx.U32[1];
+    return AtomicUpdate(ctx, type, pointer, args, [&](Id old_value) {
+        return ctx.OpSelect(type, ctx.OpUGreaterThanEqual(ctx.U1[1], old_value, size),
+                            ctx.OpISub(type, old_value, size), ctx.OpIAdd(type, old_value, other));
+    });
 }
 
 Id SharedAtomicU64(EmitContext& ctx, Id offset, Id value, AtomicFunc atomic_func) {
@@ -274,6 +289,11 @@ Id EmitSharedAtomicCmpSwap64(EmitContext& ctx, Id offset, Id value, Id cmp_value
     return SharedAtomicU64CmpSwap(ctx, offset, value, cmp_value);
 }
 
+Id EmitSharedAtomicWrap32(EmitContext& ctx, Id offset, Id size, Id other) {
+    return AtomicWrap(ctx, ctx.EmitSharedMemoryAccess(offset, PointerType::U32),
+                      SharedAtomicArgs(ctx), size, other);
+}
+
 Id EmitSharedAtomicInc32(EmitContext& ctx, IR::Inst* inst, Id offset, Id value) {
     return SharedAtomicIncDec(ctx, inst, offset, value, true);
 }
@@ -362,6 +382,12 @@ Id EmitBufferAtomicCmpSwap32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id ad
                              Id cmp_value) {
     return BufferAtomicU32CmpSwap(ctx, handle, address, value, cmp_value,
                                   &Sirit::Module::OpAtomicCompareExchange);
+}
+
+Id EmitBufferAtomicWrap32(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id size,
+                          Id other) {
+    return AtomicWrap(ctx, ctx.EmitBufferAccess(handle, address, PointerType::U32),
+                      BufferAtomicArgs(ctx), size, other);
 }
 
 Id EmitBufferAtomicISub64(EmitContext& ctx, IR::Inst* inst, u32 handle, Id address, Id value) {

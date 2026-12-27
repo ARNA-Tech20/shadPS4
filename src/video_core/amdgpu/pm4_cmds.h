@@ -536,6 +536,21 @@ enum class DmaDataSrc : u32 {
     MemoryUsingL2 = 3,
 };
 
+/// The older form of PM4DmaData, with the selectors next to the high source bits.
+struct PM4CmdCpDma {
+    PM4Type3Header header;
+    u32 src_addr_lo; ///< or data
+    union {
+        BitField<0, 16, u32> src_addr_hi;
+        BitField<20, 2, DmaDataDst> dst_sel;
+        BitField<29, 2, DmaDataSrc> src_sel;
+        u32 dw2;
+    };
+    u32 dst_addr_lo;
+    u32 dst_addr_hi;
+    u32 command;
+};
+
 struct PM4DmaData {
     PM4Type3Header header;
     struct {
@@ -729,6 +744,97 @@ struct PM4CmdWaitRegMem {
             UNREACHABLE();
         }
         }
+    }
+};
+
+/// Writes a value if another one passes a test.
+struct PM4CmdCondWrite {
+    PM4Type3Header header;
+    union {
+        BitField<0, 3, u32> function; ///< As in PM4CmdWaitRegMem
+        BitField<4, 1, u32> poll_memory;
+        BitField<8, 1, u32> write_memory;
+        u32 dw1;
+    };
+    u32 poll_addr_lo; ///< or register
+    u32 poll_addr_hi;
+    u32 ref;
+    u32 mask;
+    u32 write_addr_lo; ///< or register
+    u32 write_addr_hi;
+    u32 data;
+};
+
+struct PM4CmdAtomicMem {
+    /// The 32-bit operations that return the old value. 0x20 more is 64 bits wide, 0x40 more
+    /// returns nothing.
+    enum class Op : u32 {
+        Swap = 0x07,
+        CmpSwap = 0x08,
+        Add = 0x0f,
+        Sub = 0x10,
+        SMin = 0x11,
+        UMin = 0x12,
+        SMax = 0x13,
+        UMax = 0x14,
+        And = 0x15,
+        Or = 0x16,
+        Xor = 0x17,
+        Inc = 0x18,
+        Dec = 0x19,
+    };
+
+    PM4Type3Header header;
+    union {
+        BitField<0, 5, Op> op;
+        BitField<5, 1, u32> is_64bit;
+        BitField<8, 2, u32> command; ///< 1 repeats a compare and swap until it succeeds
+        u32 dw1;
+    };
+    u32 addr_lo;
+    u32 addr_hi;
+    u32 data_lo;
+    u32 data_hi;
+    u32 compare_lo;
+    u32 compare_hi;
+    u32 loop_interval;
+
+    static bool IsKnown(Op op) {
+        return op == Op::Swap || op == Op::CmpSwap || (op >= Op::Add && op <= Op::Dec);
+    }
+
+    template <typename T>
+    static T Apply(Op op, T old, T data, T compare) {
+        using S = std::make_signed_t<T>;
+        switch (op) {
+        case Op::Swap:
+            return data;
+        case Op::CmpSwap:
+            return old == compare ? data : old;
+        case Op::Add:
+            return old + data;
+        case Op::Sub:
+            return old - data;
+        case Op::SMin:
+            return T(std::min(S(old), S(data)));
+        case Op::UMin:
+            return std::min(old, data);
+        case Op::SMax:
+            return T(std::max(S(old), S(data)));
+        case Op::UMax:
+            return std::max(old, data);
+        case Op::And:
+            return old & data;
+        case Op::Or:
+            return old | data;
+        case Op::Xor:
+            return old ^ data;
+        case Op::Inc:
+            return old >= data ? 0 : old + 1;
+        case Op::Dec:
+            return old == 0 || old > data ? data : old - 1;
+        }
+        return old;
     }
 };
 

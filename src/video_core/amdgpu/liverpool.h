@@ -199,6 +199,15 @@ private:
     void Process(std::stop_token stoken);
     void HandleGetLodStats(const PM4CmdGetLodStats* get_lod);
 
+    /// Runs a packet that means the same on every queue. Returns false when it is none of these.
+    bool RunCommonPacket(const PM4Header* header);
+    /// Returns false when a compare and swap has to be tried again.
+    bool RunAtomic(const PM4Header* header);
+    void RunDmaData(const PM4DmaData* dma_data);
+    void RunWriteData(const PM4Header* header);
+    /// Leaves out a packet this build cannot run. A game can go on without most of them.
+    void SkipPacket(const PM4Header* header, std::string_view reason);
+
     struct GpuQueue {
         std::mutex m_access{};
         std::atomic<u32> dcb_buffer_offset;

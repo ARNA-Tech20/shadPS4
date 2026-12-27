@@ -30,6 +30,10 @@ void Translator::EmitScalarMemory(const GcnInst& inst) {
         return S_BUFFER_LOAD_DWORD(8, inst);
     case Opcode::S_BUFFER_LOAD_DWORDX16:
         return S_BUFFER_LOAD_DWORD(16, inst);
+    // Host caches are kept coherent by the barriers between draws and dispatches.
+    case Opcode::S_DCACHE_INV:
+    case Opcode::S_DCACHE_INV_VOL:
+        return;
     case Opcode::S_MEMTIME:
         return S_MEMTIME(inst);
     default:

@@ -206,6 +206,60 @@ void ImageInfo::UpdateSize() {
                      &guest_size, &micro_tiled_mips, mips_layout.data());
 }
 
+ImageInfo::Rows ImageInfo::RowsOf(u32 mip, u32 begin, u32 end) const {
+    const auto& level = mips_layout[mip];
+    begin -= level.offset;
+    end -= level.offset;
+    const u32 height = props.is_block ? std::max(level.height / 4, 1) : level.height;
+    Rows rows{0, resources.layers, 0, height, level.offset, level.size};
+    // The slices of a volume can be interleaved, and those of a mip chain padded to a power of two.
+    if (props.is_volume || height == 0 || level.size % resources.layers != 0 ||
+        AmdGpu::GetMicroTileThickness(array_mode) != 1) {
+        return rows;
+    }
+    const u32 slice_size = level.size / resources.layers;
+    rows.first_layer = begin / slice_size;
+    rows.num_layers = (end - 1) / slice_size + 1 - rows.first_layer;
+    rows.offset += rows.first_layer * slice_size;
+    rows.size = rows.num_layers * slice_size;
+    if (rows.num_layers != 1) {
+        return rows;
+    }
+
+    // Rows of tiles are stored one after the other, unless large tiles are split.
+    u32 tile_height = 1;
+    if (props.is_tiled) {
+        tile_height = micro_tile_extent.second;
+        if (AmdGpu::IsMacroTiled(array_mode) && (micro_tiled_mips & (1u << mip)) == 0) {
+            const u32 micro_tile_size =
+                micro_tile_extent.first * micro_tile_extent.second * num_bits / 8;
+            if (micro_tile_size > AmdGpu::CalculateTileSplit(tile_mode, array_mode,
+                                                             AmdGpu::GetMicroTileMode(tile_mode),
+                                                             num_bits)) {
+                return rows;
+            }
+            tile_height = GetMacroTileExtents(tile_mode, num_bits, num_samples, alt_tile).second;
+        }
+    }
+    if (tile_height == 0 || height % tile_height != 0) {
+        return rows;
+    }
+    const u32 num_tile_rows = height / tile_height;
+    if (slice_size % num_tile_rows != 0) {
+        return rows;
+    }
+    const u32 tile_row_size = slice_size / num_tile_rows;
+    begin -= rows.first_layer * slice_size;
+    end -= rows.first_layer * slice_size;
+    const u32 first = begin / tile_row_size;
+    const u32 count = (end - 1) / tile_row_size + 1 - first;
+    rows.first_row = first * tile_height;
+    rows.num_rows = count * tile_height;
+    rows.offset += first * tile_row_size;
+    rows.size = count * tile_row_size;
+    return rows;
+}
+
 s32 ImageInfo::MipOf(const ImageInfo& info) const {
     if (!IsCompatible(info)) {
         return -1;

@@ -320,7 +320,7 @@ constexpr std::array<InstFormat, 54> InstructionFormatSOP1 = {{
     // 52 = S_ABS_I32
     {InstClass::ScalarAbs, InstCategory::ScalarALU, 1, 1, ScalarType::Sint32, ScalarType::Sint32},
     // 53 = S_MOV_FED_B32
-    {InstClass::Undefined, InstCategory::Undefined, 1, 1, ScalarType::Uint32, ScalarType::Uint32},
+    {InstClass::ScalarMov, InstCategory::ScalarALU, 1, 1, ScalarType::Uint32, ScalarType::Uint32},
 }};
 
 constexpr std::array<InstFormat, 17> InstructionFormatSOPC = {{
@@ -357,8 +357,8 @@ constexpr std::array<InstFormat, 17> InstructionFormatSOPC = {{
     // 15 = S_BITCMP1_B64
     {InstClass::ScalarCmp, InstCategory::ScalarALU, 2, 1, ScalarType::Uint64, ScalarType::Uint64},
     // 16 = S_SETVSKIP
-    {InstClass::ScalarProgFlow, InstCategory::FlowControl, 2, 1, ScalarType::Undefined,
-     ScalarType::Undefined},
+    {InstClass::ScalarProgFlow, InstCategory::FlowControl, 2, 1, ScalarType::Uint32,
+     ScalarType::Uint32},
 }};
 
 constexpr std::array<InstFormat, 27> InstructionFormatSOPP = {{
@@ -383,11 +383,12 @@ constexpr std::array<InstFormat, 27> InstructionFormatSOPP = {{
     {InstClass::ScalarProgFlow, InstCategory::FlowControl, 0, 1, ScalarType::Any, ScalarType::Any},
     // 10 = S_BARRIER
     {InstClass::ScalarSync, InstCategory::FlowControl, 0, 1, ScalarType::Any, ScalarType::Any},
-    {},
+    // 11 = S_SETKILL
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 12 = S_WAITCNT
     {InstClass::ScalarSync, InstCategory::FlowControl, 0, 1, ScalarType::Any, ScalarType::Any},
     // 13 = S_SETHALT
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Any, ScalarType::Any},
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 14 = S_SLEEP
     {InstClass::ScalarSync, InstCategory::FlowControl, 0, 1, ScalarType::Any, ScalarType::Any},
     // 15 = S_SETPRIO
@@ -407,13 +408,13 @@ constexpr std::array<InstFormat, 27> InstructionFormatSOPP = {{
     // 22 = S_TTRACEDATA
     {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 23 = S_CBRANCH_CDBGSYS
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Any, ScalarType::Any},
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 24 = S_CBRANCH_CDBGUSER
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Any, ScalarType::Any},
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 25 = S_CBRANCH_CDBGSYS_OR_USER
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Any, ScalarType::Any},
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
     // 26 = S_CBRANCH_CDBGSYS_AND_USER
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Any, ScalarType::Any},
+    {InstClass::DbgProf, InstCategory::DebugProfile, 0, 1, ScalarType::Any, ScalarType::Any},
 }};
 
 constexpr std::array<InstFormat, 32> InstructionFormatSMRD = {{
@@ -467,13 +468,11 @@ constexpr std::array<InstFormat, 32> InstructionFormatSMRD = {{
     {},
     {},
     // 29 = S_DCACHE_INV_VOL
-    {InstClass::ScalarMemUt, InstCategory::ScalarMemory, 1, 1, ScalarType::Undefined,
-     ScalarType::Undefined},
+    {InstClass::ScalarMemUt, InstCategory::ScalarMemory, 0, 1, ScalarType::Any, ScalarType::Any},
     // 30 = S_MEMTIME
     {InstClass::ScalarMemUt, InstCategory::ScalarMemory, 0, 1, ScalarType::Any, ScalarType::Uint64},
     // 31 = S_DCACHE_INV
-    {InstClass::ScalarMemUt, InstCategory::ScalarMemory, 1, 1, ScalarType::Undefined,
-     ScalarType::Undefined},
+    {InstClass::ScalarMemUt, InstCategory::ScalarMemory, 0, 1, ScalarType::Any, ScalarType::Any},
 }};
 
 constexpr std::array<InstFormat, 60> InstructionFormatVOP2 = {{
@@ -1659,9 +1658,11 @@ constexpr std::array<InstFormat, 883> InstructionFormatVOP3 = {
      {InstClass::VectorIntGraph, InstCategory::VectorALU, 3, 1, ScalarType::Uint32,
       ScalarType::Uint32},
      // 370 = V_QSAD_U8
-     {InstClass::Undefined, InstCategory::Undefined, 3, 1, ScalarType::Uint32, ScalarType::Uint32},
+     {InstClass::VectorIntGraph, InstCategory::VectorALU, 3, 1, ScalarType::Uint32,
+      ScalarType::Uint32},
      // 371 = V_MQSAD_U8
-     {InstClass::Undefined, InstCategory::Undefined, 3, 1, ScalarType::Uint32, ScalarType::Uint32},
+     {InstClass::VectorIntGraph, InstCategory::VectorALU, 3, 1, ScalarType::Uint32,
+      ScalarType::Uint32},
      // 372 = V_TRIG_PREOP_F64
      {InstClass::VectorFpTran64, InstCategory::VectorALU, 2, 1, ScalarType::Float64,
       ScalarType::Float64},
@@ -1683,8 +1684,7 @@ constexpr std::array<InstFormat, 883> InstructionFormatVOP3 = {
      {},
      {},
      // 384 = V_NOP
-     {InstClass::VectorMisc, InstCategory::VectorALU, 0, 1, ScalarType::Undefined,
-      ScalarType::Undefined},
+     {InstClass::VectorMisc, InstCategory::VectorALU, 0, 1, ScalarType::Any, ScalarType::Any},
      // 385 = V_MOV_B32
      {InstClass::VectorRegMov, InstCategory::VectorALU, 1, 1, ScalarType::Uint32,
       ScalarType::Uint32},
@@ -1709,7 +1709,8 @@ constexpr std::array<InstFormat, 883> InstructionFormatVOP3 = {
      {InstClass::VectorFpTran32, InstCategory::VectorALU, 1, 1, ScalarType::Float32,
       ScalarType::Sint32},
      // 393 = V_MOV_FED_B32
-     {InstClass::Undefined, InstCategory::Undefined, 1, 1, ScalarType::Uint32, ScalarType::Uint32},
+     {InstClass::VectorRegMov, InstCategory::VectorALU, 1, 1, ScalarType::Uint32,
+      ScalarType::Uint32},
      // 394 = V_CVT_F16_F32
      {InstClass::VectorConv, InstCategory::VectorALU, 1, 1, ScalarType::Float32,
       ScalarType::Float16},
@@ -1866,8 +1867,7 @@ constexpr std::array<InstFormat, 883> InstructionFormatVOP3 = {
      {InstClass::VectorFpField32, InstCategory::VectorALU, 1, 1, ScalarType::Float32,
       ScalarType::Float32},
      // 449 = V_CLREXCP
-     {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Undefined,
-      ScalarType::Undefined},
+     {InstClass::VectorRegMov, InstCategory::VectorALU, 0, 1, ScalarType::Any, ScalarType::Any},
      // 450 = V_MOVRELD_B32
      {InstClass::VectorMovRel, InstCategory::VectorALU, 1, 1, ScalarType::Uint32,
       ScalarType::Uint32},
@@ -2455,7 +2455,8 @@ constexpr std::array<InstFormat, 86> InstructionFormatVOP1 = {{
     // 8 = V_CVT_I32_F32
     {InstClass::VectorConv, InstCategory::VectorALU, 1, 1, ScalarType::Float32, ScalarType::Sint32},
     // 9 = V_MOV_FED_B32
-    {InstClass::Undefined, InstCategory::Undefined, 1, 1, ScalarType::Uint32, ScalarType::Uint32},
+    {InstClass::VectorRegMov, InstCategory::VectorALU, 1, 1, ScalarType::Uint32,
+     ScalarType::Uint32},
     // 10 = V_CVT_F16_F32
     {InstClass::VectorConv, InstCategory::VectorALU, 1, 1, ScalarType::Float32,
      ScalarType::Float16},
@@ -2603,8 +2604,7 @@ constexpr std::array<InstFormat, 86> InstructionFormatVOP1 = {{
     {InstClass::VectorFpField32, InstCategory::VectorALU, 1, 1, ScalarType::Float32,
      ScalarType::Float32},
     // 65 = V_CLREXCP
-    {InstClass::Undefined, InstCategory::Undefined, 0, 1, ScalarType::Undefined,
-     ScalarType::Undefined},
+    {InstClass::VectorRegMov, InstCategory::VectorALU, 0, 1, ScalarType::Any, ScalarType::Any},
     // 66 = V_MOVRELD_B32
     {InstClass::VectorMovRel, InstCategory::VectorALU, 1, 1, ScalarType::Uint32,
      ScalarType::Uint32},
@@ -3835,8 +3835,8 @@ constexpr std::array<InstFormat, 256> InstructionFormatDS = {{
     {},
     {},
     // 253 = DS_CONDXCHG32_RTN_B128
-    {InstClass::Undefined, InstCategory::Undefined, 3, 1, ScalarType::Undefined,
-     ScalarType::Undefined},
+    {InstClass::DsIdxCondXchg, InstCategory::DataShare, 3, 1, ScalarType::Uint64,
+     ScalarType::Uint64},
     // 254 = DS_READ_B96
     // 254 = DS_READ_B96
     {InstClass::DsIdxRd, InstCategory::DataShare, 3, 1, ScalarType::Uint32, ScalarType::Uint32},

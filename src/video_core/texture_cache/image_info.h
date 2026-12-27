@@ -72,6 +72,19 @@ struct ImageInfo {
     }
     void UpdateSize();
 
+    /// Part of one level: layers and rows of blocks.
+    struct Rows {
+        u32 first_layer;
+        u32 num_layers;
+        u32 first_row;
+        u32 num_rows;
+        u32 offset; ///< Of the first row, from the start of the image once it is linear
+        u32 size;
+    };
+
+    /// Finds the rows of a level that some of its bytes in guest memory belong to.
+    Rows RowsOf(u32 mip, u32 begin, u32 end) const;
+
     struct {
         VAddr cmask_addr;
         VAddr fmask_addr;

@@ -27,6 +27,7 @@ void Translator::EmitFlowControl(const GcnInst& inst) {
         return S_GETREG_B32(inst);
     case Opcode::S_GETPC_B64:
         return S_GETPC_B64(inst);
+    case Opcode::S_ICACHE_INV:
     case Opcode::S_SETPC_B64:
     case Opcode::S_WAITCNT:
     case Opcode::S_NOP:
@@ -44,8 +45,19 @@ void Translator::EmitFlowControl(const GcnInst& inst) {
         }
         return;
     case Opcode::S_SENDMSG:
+    case Opcode::S_SENDMSGHALT:
         S_SENDMSG(inst);
         return;
+    case Opcode::S_SETVSKIP: {
+        // Skipping vector instructions is not supported, turning it off is.
+        const IR::Value value{GetSrc(inst.src[0])};
+        const IR::Value bit{GetSrc(inst.src[1])};
+        if (value.IsImmediate() && bit.IsImmediate() &&
+            ((value.U32() >> (bit.U32() & 31)) & 1) == 0) {
+            return;
+        }
+        return LogMissingOpcode(inst);
+    }
     default:
         UNREACHABLE();
     }

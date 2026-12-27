@@ -324,8 +324,15 @@ void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t size, BufferWri
                 PublishImage(image);
             }
         }
-        // Ensure image is reuploaded when accessed again.
-        image.flags |= ImageFlagBits::GpuDirty;
+        // Ensure the written part is reuploaded when the image is accessed again.
+        const VAddr image_address = image.info.guest_address;
+        const VAddr begin = std::max(address, image_address);
+        const VAddr written_end = std::min(end, image_address + image.info.guest_size);
+        if (begin < written_end && False(image.flags & ImageFlagBits::MaybeOverwritten)) {
+            image.MarkGpuDirty(u32(begin - image_address), u32(written_end - image_address));
+        } else {
+            image.MarkGpuDirty();
+        }
     }
 }
 
@@ -336,7 +343,7 @@ void TextureCache::InvalidateReadImage(ImageId image_id, VAddr address, size_t s
     }
     if (image.info.guest_address == address ||
         (IsLikelyWritten(image, address, size) && !image.HasGpuValidData())) {
-        image.flags |= ImageFlagBits::GpuDirty;
+        image.MarkGpuDirty();
     }
 }
 
@@ -362,7 +369,7 @@ void TextureCache::PublishOverlaps(VAddr address, size_t size) {
     for (const ImageId image_id : written) {
         Image& image = slot_images[image_id];
         PublishImage(image);
-        image.flags |= ImageFlagBits::GpuDirty;
+        image.MarkGpuDirty();
     }
 }
 
@@ -1021,7 +1028,10 @@ void TextureCache::RefreshImage(Image& image) {
     const u32 num_layers = image.info.resources.layers;
     const u32 num_mips = image.info.resources.levels;
 
+    // After a small buffer write only the rows it touched are read again.
+    const bool is_partial = image.HasDirtyRange() && !image.info.props.is_depth;
     SmallVector<vk::BufferImageCopy, 14> image_copies;
+    SmallVector<TileManager::LinearRange, 14> ranges;
     for (u32 m = 0; m < num_mips; m++) {
         const u32 width = std::max(image.info.size.width >> m, 1u);
         const u32 height = std::max(image.info.size.height >> m, 1u);
@@ -1030,6 +1040,36 @@ void TextureCache::RefreshImage(Image& image) {
         const auto [mip_size, mip_pitch, mip_height, mip_offset] = image.info.mips_layout[m];
         const u32 extent_width = mip_pitch ? std::min<u32>(mip_pitch, width) : width;
         const u32 extent_height = mip_height ? std::min<u32>(mip_height, height) : height;
+        if (is_partial) {
+            const u32 begin = std::max(image.dirty_begin, mip_offset);
+            const u32 end = std::min(image.dirty_end, mip_offset + mip_size);
+            if (begin >= end) {
+                continue;
+            }
+            const auto rows = image.info.RowsOf(m, begin, end);
+            const u32 block_height = image.info.props.is_block ? 4 : 1;
+            const u32 first_row = rows.first_row * block_height;
+            if (first_row >= extent_height) {
+                continue; // Padding below the last row.
+            }
+            ranges.push_back({rows.offset, rows.size});
+            image_copies.push_back({
+                .bufferOffset = rows.offset,
+                .bufferRowLength = mip_pitch,
+                .bufferImageHeight = mip_height,
+                .imageSubresource{
+                    .aspectMask = image.aspect_mask & ~vk::ImageAspectFlagBits::eStencil,
+                    .mipLevel = m,
+                    .baseArrayLayer = rows.first_layer,
+                    .layerCount = rows.num_layers,
+                },
+                .imageOffset = {0, s32(first_row), 0},
+                .imageExtent = {extent_width,
+                                std::min(rows.num_rows * block_height, extent_height - first_row),
+                                depth},
+            });
+            continue;
+        }
         image_copies.push_back({
             .bufferOffset = mip_offset,
             .bufferRowLength = mip_pitch,
@@ -1054,7 +1094,8 @@ void TextureCache::RefreshImage(Image& image) {
 
     const auto [in_buffer, in_offset] =
         buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
-    const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, image.info);
+    const auto [buffer, offset] =
+        tile_manager.DetileImage(in_buffer, in_offset, image.info, ranges);
     for (auto& copy : image_copies) {
         copy.bufferOffset += offset;
     }

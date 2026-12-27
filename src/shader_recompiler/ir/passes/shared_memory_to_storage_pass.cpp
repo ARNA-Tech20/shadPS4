@@ -43,6 +43,7 @@ static bool IsSharedAccess(const IR::Inst& inst) {
     case IR::Opcode::SharedAtomicOr64:
     case IR::Opcode::SharedAtomicXor64:
     case IR::Opcode::SharedAtomicCmpSwap32:
+    case IR::Opcode::SharedAtomicWrap32:
     case IR::Opcode::SharedAtomicCmpSwap64:
         return true;
     default:
@@ -102,6 +103,7 @@ IR::Type CalculateSharedMemoryTypes(IR::Program& program, const Profile& profile
             case IR::Opcode::SharedAtomicXor32:
             case IR::Opcode::SharedAtomicExchange32:
             case IR::Opcode::SharedAtomicCmpSwap32:
+            case IR::Opcode::SharedAtomicWrap32:
                 used_types |= IR::Type::U32;
                 break;
             case IR::Opcode::SharedAtomicFMin32:
@@ -239,6 +241,10 @@ void SharedMemoryToStoragePass(IR::Program& program, const RuntimeInfo& runtime_
             case IR::Opcode::SharedAtomicCmpSwap64:
                 inst.ReplaceUsesWithAndRemove(
                     ir.BufferAtomicCmpSwap(handle, address, inst.Arg(1), inst.Arg(2), {}));
+                continue;
+            case IR::Opcode::SharedAtomicWrap32:
+                inst.ReplaceUsesWithAndRemove(
+                    ir.BufferAtomicWrap(handle, address, inst.Arg(1), inst.Arg(2), {}));
                 continue;
             case IR::Opcode::LoadSharedU16:
                 inst.ReplaceUsesWithAndRemove(ir.LoadBufferU16(handle, address, {}));

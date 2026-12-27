@@ -132,6 +132,8 @@ public:
     // SOP1
     void S_MOV(const GcnInst& inst);
     void S_MOV_B64(const GcnInst& inst);
+    void S_MOVRELS(const GcnInst& inst, u32 num_dwords);
+    void S_MOVRELD(const GcnInst& inst, u32 num_dwords);
     void S_NOT_B64(const GcnInst& inst);
     void S_CMOV_B32(const GcnInst& inst);
     void S_CMOV_B64(const GcnInst& inst);
@@ -314,6 +316,8 @@ public:
     void V_LERP_U8(const GcnInst& inst);
     void V_MULLIT_F32(const GcnInst& inst);
     void V_SAD(u32 width, u32 result_shift, bool masked, const GcnInst& inst);
+    void V_QSAD(bool masked, bool packed, const GcnInst& inst);
+    void V_TRIG_PREOP_F64(const GcnInst& inst);
     void V_DIV_SCALE_F32(const GcnInst& inst);
     void V_DIV_SCALE_F64(const GcnInst& inst);
     void V_DIV_FIXUP_F32(const GcnInst& inst);
@@ -388,6 +392,11 @@ public:
     void DS_OP_F32(const GcnInst& inst, AtomicOp op, bool rtn);
     void DS_MSKOR(int bit_size, const GcnInst& inst, bool rtn);
     void DS_WRXCHG2_RTN_B32(const GcnInst& inst, bool stride64);
+    void DS_WRXCHG2_RTN_B64(const GcnInst& inst, bool stride64);
+    void DS_WRAP_RTN_B32(const GcnInst& inst);
+    void DS_CONDXCHG32_RTN(const GcnInst& inst, u32 num_dwords);
+    template <typename T>
+    void DS_SRC2(const GcnInst& inst, AtomicOp op);
     void DS_READ_B8(const GcnInst& inst, bool is_signed);
     void DS_WRITE_B8(const GcnInst& inst);
     void DS_READ_DWORDS(u32 num_dwords, const GcnInst& inst);
@@ -422,6 +431,27 @@ public:
     void IMAGE_GET_LOD(const GcnInst& inst);
 
 private:
+    [[nodiscard]] IR::U32 SumAbsDiff(const IR::U32& src0, const IR::U32& src1, u32 width,
+                                     bool masked);
+    [[nodiscard]] IR::F64 ScaleF64(const IR::F64& value, const IR::U32& power);
+    template <typename T>
+    T SharedAtomic(AtomicOp op, const IR::U32& address, const T& data, bool is_gds);
+
+    /// Minimum or maximum of two doubles by integer atomics, which are far more common on hosts.
+    /// The bits of negative numbers are ordered like unsigned integers in reverse, those of the
+    /// others like signed ones. Both are done, one of them with a value that changes nothing.
+    template <typename Unsigned, typename Signed>
+    IR::U64 AtomicFMinMax64(const IR::U64& data, bool is_min, Unsigned&& atomic_unsigned,
+                            Signed&& atomic_signed) {
+        const IR::U32 high{ir.CompositeExtract(ir.UnpackUint2x32(data), 1)};
+        const IR::U1 negative = ir.ILessThan(high, ir.Imm32(0u), true);
+        const IR::U64 no_unsigned = ir.Imm64(is_min ? u64{0} : ~u64{0});
+        const IR::U64 no_signed = ir.Imm64(is_min ? ~u64{0} >> 1 : u64{1} << 63);
+        const IR::U64 first{atomic_unsigned(IR::U64{ir.Select(negative, data, no_unsigned)})};
+        const IR::U64 second{atomic_signed(IR::U64{ir.Select(negative, no_signed, data)})};
+        return IR::U64{ir.Select(negative, first, second)};
+    }
+
     template <typename T = IR::U32>
     [[nodiscard]] T GetSrc(const InstOperand& operand);
     template <typename T = IR::U32, bool is_signed = false>

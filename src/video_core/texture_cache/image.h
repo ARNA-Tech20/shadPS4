@@ -112,6 +112,29 @@ struct Image : public Common::LRUNode<> {
         return True(flags & ImageFlagBits::Registered);
     }
 
+    /// Marks bytes of the image as newer in the buffer cache. Only what they cover is read again if
+    /// nothing else is out of date by then.
+    void MarkGpuDirty(u32 begin, u32 end) {
+        if (False(flags & ImageFlagBits::Dirty)) {
+            dirty_begin = begin;
+            dirty_end = end;
+        } else if (HasDirtyRange()) {
+            dirty_begin = std::min(dirty_begin, begin);
+            dirty_end = std::max(dirty_end, end);
+        }
+        flags |= ImageFlagBits::GpuDirty;
+    }
+
+    void MarkGpuDirty() {
+        dirty_end = 0;
+        flags |= ImageFlagBits::GpuDirty;
+    }
+
+    /// Whether only the bytes from dirty_begin to dirty_end are out of date.
+    bool HasDirtyRange() const {
+        return (flags & ImageFlagBits::Dirty) == ImageFlagBits::GpuDirty && dirty_end != 0;
+    }
+
     /// Marks the contents as newer than anything in guest memory and the buffer cache.
     void MarkGpuModified() {
         flags |= ImageFlagBits::GpuModified;
@@ -156,6 +179,8 @@ public:
     vk::ImageAspectFlags aspect_mask = vk::ImageAspectFlagBits::eColor;
     vk::SampleCountFlags supported_samples = vk::SampleCountFlagBits::e1;
     ImageFlagBits flags = ImageFlagBits::Dirty;
+    u32 dirty_begin{};
+    u32 dirty_end{}; ///< Zero when any of it can be out of date
     VAddr track_addr = 0;
     VAddr track_addr_end = 0;
     ImageId depth_id{};

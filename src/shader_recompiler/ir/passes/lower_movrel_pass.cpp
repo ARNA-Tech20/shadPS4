@@ -272,11 +272,47 @@ u32 FindUpperBound(const IR::Value& val, u32 unbounded,
     return result;
 }
 
+/// What a relative move names: its first register and how many the index can reach.
+struct MovRel {
+    MovRel(const IR::Inst& inst, const RuntimeInfo& runtime_info) {
+        switch (inst.GetOpcode()) {
+        case IR::Opcode::VMovRelS:
+        case IR::Opcode::VMovRelD:
+            first = static_cast<u32>(inst.Arg(0).VectorReg());
+            limit = runtime_info.props.num_allocated_vgprs;
+            break;
+        case IR::Opcode::SMovRelS:
+        case IR::Opcode::SMovRelD:
+            first = static_cast<u32>(inst.Arg(0).ScalarReg());
+            limit = NumIndexedScalarRegs;
+            is_scalar = true;
+            break;
+        default:
+            return;
+        }
+        is_source =
+            inst.GetOpcode() == IR::Opcode::VMovRelS || inst.GetOpcode() == IR::Opcode::SMovRelS;
+        index = IR::U32{inst.Arg(is_source ? 1 : 2)};
+        max_index = limit > first ? limit - first - 1 : 0;
+        is_valid = true;
+    }
+
+    // S0 to S103. The special registers after them cannot be indexed.
+    static constexpr u32 NumIndexedScalarRegs = 104;
+
+    bool is_valid{};
+    bool is_scalar{};
+    bool is_source{};
+    u32 first{};
+    u32 limit{};
+    u32 max_index{};
+    IR::U32 index;
+};
+
 } // Anonymous namespace
 
 std::vector<u32> AnalyzeMovRelBounds(const IR::Program& program, const RuntimeInfo& runtime_info) {
     IR::ComputeDominators(program.post_order_blocks);
-    const u32 num_allocated_vgprs = runtime_info.props.num_allocated_vgprs;
 
     std::vector<u32> bounds;
     std::unordered_set<const IR::Inst*> active_stack;
@@ -284,23 +320,11 @@ std::vector<u32> AnalyzeMovRelBounds(const IR::Program& program, const RuntimeIn
 
     for (const auto* block : program.blocks) {
         for (const IR::Inst& inst : block->Instructions()) {
-            const auto opcode = inst.GetOpcode();
-            if (opcode == IR::Opcode::VMovRelS) {
-                const auto src_reg = inst.Arg(0).VectorReg();
-                const IR::U32 m0{inst.Arg(1)};
-                const u32 src_vgprno = static_cast<u32>(src_reg);
-                const u32 unbounded =
-                    num_allocated_vgprs > src_vgprno ? (num_allocated_vgprs - src_vgprno - 1) : 0;
-                const u32 max_m0 = FindUpperBound(m0, unbounded, active_stack, memo, 0);
-                bounds.push_back(max_m0);
-            } else if (opcode == IR::Opcode::VMovRelD) {
-                const auto dst_reg = inst.Arg(0).VectorReg();
-                const IR::U32 m0{inst.Arg(2)};
-                const u32 dst_vgprno = static_cast<u32>(dst_reg);
-                const u32 unbounded =
-                    num_allocated_vgprs > dst_vgprno ? (num_allocated_vgprs - dst_vgprno - 1) : 0;
-                const u32 max_m0 = FindUpperBound(m0, unbounded, active_stack, memo, 0);
-                bounds.push_back(max_m0);
+            if (const MovRel movrel{inst, runtime_info}; movrel.is_valid) {
+                // A bound is only remembered up to the largest index of the move it was found for.
+                memo.clear();
+                bounds.push_back(
+                    FindUpperBound(movrel.index, movrel.max_index, active_stack, memo, 0));
             }
         }
     }
@@ -309,62 +333,50 @@ std::vector<u32> AnalyzeMovRelBounds(const IR::Program& program, const RuntimeIn
 
 void LowerMovRelPass(IR::Program& program, const RuntimeInfo& runtime_info,
                      std::span<const u32> bounds) {
-    const u32 num_allocated_vgprs = runtime_info.props.num_allocated_vgprs;
     size_t bound_idx = 0;
 
     for (auto* block : program.blocks) {
         for (auto it = block->begin(); it != block->end();) {
             IR::Inst& inst = *it;
-            const auto opcode = inst.GetOpcode();
-            if (opcode != IR::Opcode::VMovRelS && opcode != IR::Opcode::VMovRelD) {
-                ++it;
+            const auto next_it = std::next(it);
+            const MovRel movrel{inst, runtime_info};
+            if (!movrel.is_valid) {
+                it = next_it;
                 continue;
             }
 
-            if (opcode == IR::Opcode::VMovRelS) {
-                const auto src_reg = inst.Arg(0).VectorReg();
-                const IR::U32 m0{inst.Arg(1)};
-                const u32 src_vgprno = static_cast<u32>(src_reg);
-                const u32 unbounded =
-                    num_allocated_vgprs > src_vgprno ? (num_allocated_vgprs - src_vgprno - 1) : 0;
+            const u32 max_index =
+                bound_idx < bounds.size() ? bounds[bound_idx++] : movrel.max_index;
+            const u32 end =
+                static_cast<u32>(std::min<u64>(u64{movrel.first} + max_index + 1, movrel.limit));
 
-                const u32 max_m0 = (bound_idx < bounds.size()) ? bounds[bound_idx++] : unbounded;
-                const u32 max_vgprno = std::min(src_vgprno + max_m0 + 1, num_allocated_vgprs);
-
-                IR::IREmitter ir{*block, it};
-                IR::U32 result = ir.GetVectorReg(IR::VectorReg::V0);
-                for (u32 i = src_vgprno; i < max_vgprno; ++i) {
-                    const IR::U1 cond = ir.IEqual(m0, ir.Imm32(i - src_vgprno));
-                    result =
-                        IR::U32{ir.Select(cond, ir.GetVectorReg(IR::VectorReg::V0 + i), result)};
+            IR::IREmitter ir{*block, it};
+            const auto get = [&](u32 reg) {
+                return movrel.is_scalar ? ir.GetScalarReg(IR::ScalarReg::S0 + reg)
+                                        : ir.GetVectorReg(IR::VectorReg::V0 + reg);
+            };
+            if (movrel.is_source) {
+                // An index out of range reads the first register.
+                IR::U32 result = get(0);
+                for (u32 i = movrel.first; i < end; ++i) {
+                    const IR::U1 cond = ir.IEqual(movrel.index, ir.Imm32(i - movrel.first));
+                    result = IR::U32{ir.Select(cond, get(i), result)};
                 }
-
-                auto next_it = std::next(it);
                 inst.ReplaceUsesWithAndRemove(result);
-                it = next_it;
-            } else if (opcode == IR::Opcode::VMovRelD) {
-                const auto dst_reg = inst.Arg(0).VectorReg();
-                const IR::U32 src_val{inst.Arg(1)};
-                const IR::U32 m0{inst.Arg(2)};
-                const u32 dst_vgprno = static_cast<u32>(dst_reg);
-                const u32 unbounded =
-                    num_allocated_vgprs > dst_vgprno ? (num_allocated_vgprs - dst_vgprno - 1) : 0;
-
-                const u32 max_m0 = (bound_idx < bounds.size()) ? bounds[bound_idx++] : unbounded;
-                const u32 max_vgprno = std::min(dst_vgprno + max_m0 + 1, num_allocated_vgprs);
-
-                IR::IREmitter ir{*block, it};
-                for (u32 i = dst_vgprno; i < max_vgprno; ++i) {
-                    const IR::U1 cond = ir.IEqual(m0, ir.Imm32(i - dst_vgprno));
-                    const IR::U32 old_val = ir.GetVectorReg(IR::VectorReg::V0 + i);
-                    const IR::U32 dst_val{ir.Select(cond, src_val, old_val)};
-                    ir.SetVectorReg(IR::VectorReg::V0 + i, dst_val);
+            } else {
+                const IR::U32 value{inst.Arg(1)};
+                for (u32 i = movrel.first; i < end; ++i) {
+                    const IR::U1 cond = ir.IEqual(movrel.index, ir.Imm32(i - movrel.first));
+                    const IR::U32 result{ir.Select(cond, value, get(i))};
+                    if (movrel.is_scalar) {
+                        ir.SetScalarReg(IR::ScalarReg::S0 + i, result);
+                    } else {
+                        ir.SetVectorReg(IR::VectorReg::V0 + i, result);
+                    }
                 }
-
-                auto next_it = std::next(it);
                 inst.Invalidate();
-                it = next_it;
             }
+            it = next_it;
         }
     }
 }

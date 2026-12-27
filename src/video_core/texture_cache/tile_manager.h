@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <boost/container_hash/hash.hpp>
@@ -49,8 +50,16 @@ public:
     void TileImage(Image& in_image, std::span<vk::BufferImageCopy> buffer_copies,
                    const VideoCore::Buffer* out_buffer, u64 out_offset);
 
+    /// Bytes of an image once it is linear.
+    struct LinearRange {
+        u32 offset;
+        u32 size;
+    };
+
+    /// Makes an image linear, or only the ranges given. Offsets into the result stay the same.
     std::pair<const Buffer*, u64> DetileImage(const VideoCore::Buffer* in_buffer, u64 in_offset,
-                                              const ImageInfo& info);
+                                              const ImageInfo& info,
+                                              std::span<const LinearRange> ranges = {});
 
 private:
     vk::Pipeline GetTilingPipeline(const ImageInfo& info, bool is_tiler);

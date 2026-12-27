@@ -553,6 +553,14 @@ void EmitSetVectorRegister(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
 
+void EmitSMovRelS(EmitContext&) {
+    UNREACHABLE_MSG("Unreachable instruction");
+}
+
+void EmitSMovRelD(EmitContext&) {
+    UNREACHABLE_MSG("Unreachable instruction");
+}
+
 void EmitVMovRelS(EmitContext&) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
