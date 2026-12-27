@@ -41,6 +41,14 @@ enum class Type {
 };
 DECLARE_ENUM_FLAG_OPERATORS(Type)
 
+/// Image loads and stores that move the bits of a texel as whole dwords, and how loads extend a
+/// texel of less than 32 bits.
+enum class PackedTexel : unsigned {
+    None = 0,
+    Unsigned = 1,
+    Signed = 2,
+};
+
 [[nodiscard]] std::string NameOf(Type type);
 
 [[nodiscard]] bool AreTypesCompatible(Type lhs, Type rhs) noexcept;

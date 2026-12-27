@@ -149,12 +149,24 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
         return IMAGE_LOAD(false, inst);
     case Opcode::IMAGE_LOAD_MIP:
         return IMAGE_LOAD(true, inst);
+    case Opcode::IMAGE_LOAD_PCK:
+        return IMAGE_LOAD(false, inst, IR::PackedTexel::Unsigned);
+    case Opcode::IMAGE_LOAD_PCK_SGN:
+        return IMAGE_LOAD(false, inst, IR::PackedTexel::Signed);
+    case Opcode::IMAGE_LOAD_MIP_PCK:
+        return IMAGE_LOAD(true, inst, IR::PackedTexel::Unsigned);
+    case Opcode::IMAGE_LOAD_MIP_PCK_SGN:
+        return IMAGE_LOAD(true, inst, IR::PackedTexel::Signed);
 
         // Buffer store operations
     case Opcode::IMAGE_STORE:
         return IMAGE_STORE(false, inst);
     case Opcode::IMAGE_STORE_MIP:
         return IMAGE_STORE(true, inst);
+    case Opcode::IMAGE_STORE_PCK:
+        return IMAGE_STORE(false, inst, IR::PackedTexel::Unsigned);
+    case Opcode::IMAGE_STORE_MIP_PCK:
+        return IMAGE_STORE(true, inst, IR::PackedTexel::Unsigned);
 
         // Image misc operations
     case Opcode::IMAGE_GET_RESINFO:
@@ -509,7 +521,7 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
 // Image Memory
 // MIMG
 
-void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
+void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst, IR::PackedTexel packed) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
     IR::VectorReg dest_reg{inst.dst[0].code};
@@ -532,6 +544,7 @@ void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
     info.has_lod.Assign(has_mip);
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
+    info.packed.Assign(packed);
     const IR::Value texel =
         ir.ImageRead(ir.ImageHandle(tsharp_low, tsharp_high), body, {}, {}, info);
 
@@ -544,7 +557,7 @@ void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
     }
 }
 
-void Translator::IMAGE_STORE(bool has_mip, const GcnInst& inst) {
+void Translator::IMAGE_STORE(bool has_mip, const GcnInst& inst, IR::PackedTexel packed) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
     IR::VectorReg data_reg{inst.dst[0].code};
@@ -567,6 +580,7 @@ void Translator::IMAGE_STORE(bool has_mip, const GcnInst& inst) {
     info.has_lod.Assign(has_mip);
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
+    info.packed.Assign(packed);
 
     boost::container::static_vector<IR::F32, 4> comps;
     for (u32 i = 0; i < 4; i++) {

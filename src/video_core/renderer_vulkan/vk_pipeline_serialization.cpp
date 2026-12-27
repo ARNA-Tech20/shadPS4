@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/assert.h"
 #include "common/serdes.h"
 #include "core/emulator_settings.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
@@ -14,7 +15,7 @@ namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
 // Also increment this one for a change in the generated SPIR-V: cached modules are used as they
 // are. ArnaSX changes the recompiler, so its numbers start at 1000 to stay apart from upstream's.
-static constexpr u32 ShaderBinaryVersion = 1001u;
+static constexpr u32 ShaderBinaryVersion = 1002u;
 static constexpr u32 ShaderMetaVersion = 8u;
 static constexpr u32 PipelineKeyVersion = 5u;
 } // namespace Serialization
@@ -366,10 +367,25 @@ void PipelineCache::WarmUp() {
             pldata.Read(is_compute);
 
             bool result{};
-            if (is_compute) {
-                result = LoadComputePipeline(ar);
-            } else {
-                result = LoadGraphicsPipeline(ar);
+            try {
+                const Common::RecoverableScope recoverable;
+                if (is_compute) {
+                    result = LoadComputePipeline(ar);
+                } else {
+                    result = LoadGraphicsPipeline(ar);
+                }
+            } catch (const Common::RecoverableError& error) {
+                // The first use creates it again, and reports it if that fails too.
+                LOG_WARNING(Render_Vulkan, "A stored pipeline could not be created: {}",
+                            error.what());
+                if (const auto it = graphics_pipelines.find(graphics_key);
+                    it != graphics_pipelines.end() && !it->second) {
+                    graphics_pipelines.erase(it);
+                }
+                if (const auto it = compute_pipelines.find(compute_key);
+                    it != compute_pipelines.end() && !it->second) {
+                    compute_pipelines.erase(it);
+                }
             }
 
             if (result) {

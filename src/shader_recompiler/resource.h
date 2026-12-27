@@ -127,6 +127,44 @@ enum class MipStorageFallbackMode : u16 {
     ConstantIndex,
 };
 
+/// Unsigned format with the texel size of the given one, for access to the raw bits of a texel.
+/// Invalid when a texel has no bits of its own.
+constexpr AmdGpu::DataFormat PackedTexelFormat(AmdGpu::DataFormat format) {
+    using AmdGpu::DataFormat;
+    switch (format) {
+    case DataFormat::Format8:
+        return DataFormat::Format8;
+    case DataFormat::Format16:
+    case DataFormat::Format8_8:
+    case DataFormat::Format5_6_5:
+    case DataFormat::Format1_5_5_5:
+    case DataFormat::Format5_5_5_1:
+    case DataFormat::Format4_4_4_4:
+        return DataFormat::Format16;
+    case DataFormat::Format32:
+    case DataFormat::Format16_16:
+    case DataFormat::Format10_11_11:
+    case DataFormat::Format11_11_10:
+    case DataFormat::Format10_10_10_2:
+    case DataFormat::Format2_10_10_10:
+    case DataFormat::Format8_8_8_8:
+    case DataFormat::Format8_24:
+    case DataFormat::Format24_8:
+    case DataFormat::Format5_9_9_9:
+        return DataFormat::Format32;
+    case DataFormat::Format32_32:
+    case DataFormat::Format16_16_16_16:
+    case DataFormat::FormatX24_8_32:
+        return DataFormat::Format32_32;
+    case DataFormat::Format32_32_32:
+        return DataFormat::Format32_32_32;
+    case DataFormat::Format32_32_32_32:
+        return DataFormat::Format32_32_32_32;
+    default:
+        return DataFormat::FormatInvalid;
+    }
+}
+
 struct ImageResource {
     SharpFetch<AmdGpu::Image> sharp_fetch{};
     bool is_depth{};
@@ -134,6 +172,7 @@ struct ImageResource {
     bool is_array{};
     bool is_written{};
     bool is_r128{};
+    IR::PackedTexel packed{};
     u8 constant_mip_index{};
     MipStorageFallbackMode mip_fallback_mode{};
     SharpFetchPostOp post_op{};
@@ -159,7 +198,28 @@ struct ImageResource {
                 image = AmdGpu::Image::Null(true);
             }
         }
+        if (packed != IR::PackedTexel::None) {
+            ViewPackedTexels(image);
+        }
         return image;
+    }
+
+    /// The _PCK instructions move the bits of a texel whatever its format and dst_sel say. An
+    /// integer view of the same size does that; dwords the texel does not have read as zero.
+    constexpr void ViewPackedTexels(AmdGpu::Image& image) const noexcept {
+        const auto format = PackedTexelFormat(AmdGpu::DataFormat(image.data_format));
+        if (format == AmdGpu::DataFormat::FormatInvalid) {
+            return;
+        }
+        using AmdGpu::CompSwizzle;
+        const u32 num_dwords = AmdGpu::NumComponents(format);
+        const bool is_signed = packed == IR::PackedTexel::Signed;
+        image.data_format = u64(format);
+        image.num_format = u64(is_signed ? AmdGpu::NumberFormat::Sint : AmdGpu::NumberFormat::Uint);
+        image.dst_sel_x = u64(CompSwizzle::Red);
+        image.dst_sel_y = u64(num_dwords > 1 ? CompSwizzle::Green : CompSwizzle::Zero);
+        image.dst_sel_z = u64(num_dwords > 2 ? CompSwizzle::Blue : CompSwizzle::Zero);
+        image.dst_sel_w = u64(num_dwords > 3 ? CompSwizzle::Alpha : CompSwizzle::Zero);
     }
 
     constexpr bool Fetch(const u32* flatbuf, AmdGpu::Image* out) const {

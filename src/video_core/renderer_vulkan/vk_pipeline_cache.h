@@ -48,6 +48,10 @@ struct Program {
 
     Shader::Info info;
     ModuleList modules{};
+    /// Uses since the shader could not be translated, which are skipped. Zero when it could.
+    u32 failed_uses{};
+    /// Permutations that failed, so they are not tried again at every use.
+    std::vector<Shader::StageSpecialization> failed_specs{};
 
     Program() = default;
     Program(Shader::HwStage stage, Shader::SwStage l_stage, Shader::ShaderParams params)
@@ -87,6 +91,7 @@ public:
 
     const ComputePipeline* GetComputePipeline();
 
+    /// The module is null when the shader cannot be translated.
     using Result = std::tuple<const Shader::Info*, vk::ShaderModule, u64>;
     Result GetProgram(Shader::HwStage hw_stage, Shader::SwStage sw_stage,
                       const Shader::ShaderParams& params, Shader::Backend::Bindings& binding);
@@ -102,6 +107,8 @@ public:
     }
 
 private:
+    const GraphicsPipeline* FindGraphicsPipeline();
+    const ComputePipeline* FindComputePipeline();
     bool RefreshGraphicsKey();
     bool RefreshGraphicsStages();
     bool RefreshComputeKey();

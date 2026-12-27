@@ -5,6 +5,10 @@
 
 #pragma once
 
+#include <stdexcept>
+#include <string>
+#include <fmt/format.h>
+
 #include "common/logging/log.h"
 
 // Sometimes we want to try to continue even after hitting an assert.
@@ -20,11 +24,55 @@ void assert_fail_impl();
 #define SHAD_NO_INLINE __attribute__((cold, noinline))
 #endif
 
+namespace Common {
+
+/// What a failed assert throws while a RecoverableScope is alive on the thread, in place of
+/// closing the emulator.
+class RecoverableError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+/// Marks work the caller can give up on, like translating one shader. Scopes nest and count for
+/// the current thread only.
+class RecoverableScope {
+public:
+    RecoverableScope();
+    ~RecoverableScope();
+
+    RecoverableScope(const RecoverableScope&) = delete;
+    RecoverableScope& operator=(const RecoverableScope&) = delete;
+
+    /// True when a failed assert can be thrown on this thread right now.
+    [[nodiscard]] static bool IsActive();
+};
+
+/// Restores the closing behavior inside a scope, for code that cannot be unwound through, like a
+/// fault handler that interrupted the work.
+class FatalScope {
+public:
+    FatalScope();
+    ~FatalScope();
+
+    FatalScope(const FatalScope&) = delete;
+    FatalScope& operator=(const FatalScope&) = delete;
+
+private:
+    int outer;
+};
+
+} // namespace Common
+
 namespace Common::Detail {
+
+[[noreturn]] void ThrowRecoverable(const char* file, int line, std::string text);
 
 template <typename... Args>
 SHAD_NO_INLINE void AssertFail(const char* file, int line, const char* func,
                                fmt::format_string<Args...> format, Args... args) {
+    if (RecoverableScope::IsActive()) {
+        ThrowRecoverable(file, line, fmt::vformat(format, fmt::make_format_args(args...)));
+    }
     Common::Log::VLog(Common::Log::Class::Debug, Common::Log::Level::Critical, file, line, func,
                       format, fmt::make_format_args(args...));
     assert_fail_impl();
@@ -33,6 +81,9 @@ SHAD_NO_INLINE void AssertFail(const char* file, int line, const char* func,
 template <typename... Args>
 [[noreturn]] SHAD_NO_INLINE void UnreachableFail(const char* file, int line, const char* func,
                                                  fmt::format_string<Args...> format, Args... args) {
+    if (RecoverableScope::IsActive()) {
+        ThrowRecoverable(file, line, fmt::vformat(format, fmt::make_format_args(args...)));
+    }
     Common::Log::VLog(Common::Log::Class::Debug, Common::Log::Level::Critical, file, line, func,
                       format, fmt::make_format_args(args...));
     unreachable_impl();

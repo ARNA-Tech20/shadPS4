@@ -132,7 +132,7 @@ public:
             return desc.sharp_fetch == existing.sharp_fetch && desc.is_array == existing.is_array &&
                    desc.mip_fallback_mode == existing.mip_fallback_mode &&
                    desc.constant_mip_index == existing.constant_mip_index &&
-                   desc.post_op == existing.post_op &&
+                   desc.packed == existing.packed && desc.post_op == existing.post_op &&
                    desc.post_op_dw1_mask == existing.post_op_dw1_mask;
         })};
         auto& image = image_resources[index];
@@ -263,6 +263,7 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         .is_array = bool(inst_info.is_array),
         .is_written = is_written,
         .is_r128 = bool(inst_info.is_r128),
+        .packed = inst_info.packed,
         .post_op = resource.sharps[0].post_op,
         .post_op_dw1_mask = resource.sharps[0].post_op == SharpFetchPostOp::BitwiseAndDw1WithImm
                                 ? resource.sharps[0].post_op_data.dw1_mask
@@ -271,6 +272,9 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
 
     auto image = image_res.GetSharp(info);
     ASSERT(image.GetType() != AmdGpu::ImageType::Invalid);
+    ASSERT_MSG(image_res.packed == IR::PackedTexel::None ||
+                   PackedTexelFormat(image.GetDataFmt()) != AmdGpu::DataFormat::FormatInvalid,
+               "Packed access to a texel of format {}", image.GetDataFmt());
 
     if (needs_mip_storage_fallback) {
         // If the mip level to IMAGE_(LOAD/STORE)_MIP is a constant, set up ImageResource
@@ -991,6 +995,18 @@ void PatchImageArgs(IR::Inst& inst, Info& info) {
             inst.SetArg(3, ms);
 
             auto texel = inst.Arg(4);
+            if (image_res.packed != IR::PackedTexel::None) {
+                // Bits past the texel are dropped. An integer image may clamp instead.
+                const u32 num_bits = AmdGpu::NumBitsPerBlock(image.GetDataFmt());
+                if (num_bits < 32) {
+                    const IR::U32 dword =
+                        ir.BitCast<IR::U32>(IR::F32{ir.CompositeExtract(texel, 0)});
+                    const IR::F32 zero = ir.Imm32(0.f);
+                    texel = ir.CompositeConstruct(ir.BitCast<IR::F32>(ir.BitFieldExtract(
+                                                      dword, ir.Imm32(0U), ir.Imm32(num_bits))),
+                                                  zero, zero, zero);
+                }
+            }
             if (is_storage) {
                 // Storage image requires shader swizzle.
                 texel = ApplySwizzle(ir, texel, image.StoreSwizzle(), is_integer);

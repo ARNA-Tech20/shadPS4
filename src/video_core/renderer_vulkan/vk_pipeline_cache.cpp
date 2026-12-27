@@ -2,8 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <bit>
+#include <mutex>
 #include <ranges>
+#include <string>
+#include <string_view>
+#include <unordered_set>
 
+#include "common/assert.h"
 #include "common/hash.h"
 #include "common/io_file.h"
 #include "common/path_util.h"
@@ -402,8 +408,46 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
 
 PipelineCache::~PipelineCache() = default;
 
+/// One shader or pipeline state that is not supported used to close the whole game. Now only what
+/// uses it is missing from the picture. Every reason is reported once.
+static void ReportSkipped(std::string_view what, std::string_view reason) {
+    static constexpr size_t MaxReports = 256;
+    static std::mutex seen_mutex;
+    static std::unordered_set<std::string> seen;
+    std::scoped_lock lock{seen_mutex};
+    if (seen.size() >= MaxReports || !seen.insert(fmt::format("{}: {}", what, reason)).second) {
+        return;
+    }
+    if (seen.size() == 1) {
+        LOG_ERROR(Render_Vulkan, "Something the game draws needs a GPU feature that is not "
+                                 "implemented. It is left out, so parts of the picture can be "
+                                 "missing or wrong.");
+    }
+    LOG_ERROR(Render_Vulkan, "{} skipped: {}", what, reason);
+}
+
 const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params) {
     draw_indirect_params = params;
+    try {
+        const Common::RecoverableScope recoverable;
+        return FindGraphicsPipeline();
+    } catch (const Common::RecoverableError& error) {
+        ReportSkipped("Draw", error.what());
+    }
+    return nullptr;
+}
+
+const ComputePipeline* PipelineCache::GetComputePipeline() {
+    try {
+        const Common::RecoverableScope recoverable;
+        return FindComputePipeline();
+    } catch (const Common::RecoverableError& error) {
+        ReportSkipped("Dispatch", error.what());
+    }
+    return nullptr;
+}
+
+const GraphicsPipeline* PipelineCache::FindGraphicsPipeline() {
     if (!RefreshGraphicsKey()) {
         return nullptr;
     }
@@ -432,7 +476,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     return it->second.get();
 }
 
-const ComputePipeline* PipelineCache::GetComputePipeline() {
+const ComputePipeline* PipelineCache::FindComputePipeline() {
     if (!RefreshComputeKey()) {
         return nullptr;
     }
@@ -559,6 +603,7 @@ bool PipelineCache::RefreshGraphicsStages() {
     auto& key = graphics_key;
     fetch_shader = nullptr;
 
+    bool skip_draw = false;
     Shader::Backend::Bindings binding{};
     const auto bind_stage = [&](HwStage stage_in, SwStage stage_out) -> bool {
         const auto stage_in_idx = static_cast<u32>(stage_in);
@@ -579,6 +624,10 @@ bool PipelineCache::RefreshGraphicsStages() {
         const auto params = AmdGpu::GetParams(*pgm);
         std::tie(infos[stage_out_idx], modules[stage_out_idx], key.stage_hashes[stage_out_idx]) =
             GetProgram(stage_in, stage_out, params, binding);
+        if (!modules[stage_out_idx]) {
+            skip_draw = true;
+            return false;
+        }
         return true;
     };
 
@@ -586,6 +635,9 @@ bool PipelineCache::RefreshGraphicsStages() {
     modules.fill(nullptr);
 
     bind_stage(HwStage::Fragment, SwStage::Fragment);
+    if (skip_draw) {
+        return false;
+    }
 
     const auto* fs_info = infos[static_cast<u32>(SwStage::Fragment)];
     key.mrt_mask = fs_info ? fs_info->mrt_mask : 0u;
@@ -649,6 +701,9 @@ bool PipelineCache::RefreshGraphicsStages() {
         break;
     case AmdGpu::ShaderStageEnable::VgtStages::Vs:
         bind_stage(HwStage::Vertex, SwStage::Vertex);
+        if (skip_draw) {
+            return false;
+        }
         break;
     default:
         LOG_WARNING(Render_Vulkan, "unimplemented shader stage {}", (u32)regs.stage_enable.raw);
@@ -679,7 +734,7 @@ bool PipelineCache::RefreshComputeKey() {
     const auto cs_params = AmdGpu::GetParams(cs_pgm);
     std::tie(infos[0], modules[0], compute_key.value) =
         GetProgram(HwStage::Compute, SwStage::Compute, cs_params, binding);
-    return true;
+    return static_cast<bool>(modules[0]);
 }
 
 vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
@@ -720,11 +775,24 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
                                                 Shader::Backend::Bindings& binding) {
     auto runtime_info = BuildRuntimeInfo(hw_stage, sw_stage);
     auto [it_pgm, new_program] = program_cache.try_emplace(params.hash);
-    if (new_program) {
+    // The guest's descriptors take part in a translation: one that failed is tried again, less and
+    // less often.
+    const bool retry = !new_program && it_pgm.value()->failed_uses != 0 &&
+                       std::has_single_bit(++it_pgm.value()->failed_uses);
+    if (new_program || retry) {
+        const u32 failed_uses = new_program ? 0u : it_pgm.value()->failed_uses;
         it_pgm.value() = std::make_unique<Program>(hw_stage, sw_stage, params);
         auto& program = it_pgm.value();
         auto start = binding;
-        const auto module = CompileModule(program->info, runtime_info, params.code, 0, binding);
+        vk::ShaderModule module{};
+        try {
+            const Common::RecoverableScope recoverable;
+            module = CompileModule(program->info, runtime_info, params.code, 0, binding);
+        } catch (const Common::RecoverableError& error) {
+            ReportSkipped(fmt::format("{} shader {:#x}", hw_stage, params.hash), error.what());
+            program->failed_uses = std::max(failed_uses, 1u);
+            return std::make_tuple(nullptr, vk::ShaderModule{}, u64{});
+        }
         auto spec = Shader::StageSpecialization(program->info, runtime_info, profile, start);
         const auto perm_hash = HashCombine(params.hash, 0);
 
@@ -737,6 +805,9 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
     }
 
     auto& program = it_pgm.value();
+    if (program->failed_uses != 0) {
+        return std::make_tuple(nullptr, vk::ShaderModule{}, u64{});
+    }
     auto& info = program->info;
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
     info.user_data = params.user_data;
@@ -750,8 +821,19 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
 
     const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
     if (it == program->modules.end()) {
+        if (std::ranges::contains(program->failed_specs, spec)) {
+            return std::make_tuple(nullptr, vk::ShaderModule{}, u64{});
+        }
         auto new_info = Shader::Info(hw_stage, sw_stage, params);
-        module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        try {
+            const Common::RecoverableScope recoverable;
+            module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+        } catch (const Common::RecoverableError& error) {
+            ReportSkipped(fmt::format("{} shader {:#x} (permutation)", hw_stage, params.hash),
+                          error.what());
+            program->failed_specs.push_back(std::move(spec));
+            return std::make_tuple(nullptr, vk::ShaderModule{}, u64{});
+        }
 
         RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
         program->AddPermut(module, std::move(spec));

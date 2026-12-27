@@ -16,6 +16,7 @@
 #ifdef _WIN32
 #include <windows.h>
 static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
+static constexpr DWORD MS_CPP_EXCEPTION = 0xE06D7363;
 #else
 #include <csignal>
 #include <pthread.h>
@@ -30,6 +31,13 @@ namespace Core {
 
 static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     using namespace Libraries::Kernel;
+    if (pExp != nullptr && pExp->ExceptionRecord != nullptr &&
+        pExp->ExceptionRecord->ExceptionCode == MS_CPP_EXCEPTION) {
+        // A C++ throw of the emulator's own code, on its way to a catch. Vectored handlers see it
+        // first; treating it as a crash shut the emulator down on exceptions that are handled.
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const Common::FatalScope fatal_scope;
     const auto* signals = Signals::Instance();
 
     const bool use_static_windows_guest_red_zone_protection =
@@ -149,6 +157,18 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+static LPTOP_LEVEL_EXCEPTION_FILTER previous_unhandled_filter{};
+
+/// Runs for a C++ exception nobody catches, which SignalHandler lets pass.
+static LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pExp) {
+    if (pExp->ExceptionRecord->ExceptionCode == MS_CPP_EXCEPTION) {
+        LOG_CRITICAL(Debug, "Unhandled C++ exception at {}",
+                     pExp->ExceptionRecord->ExceptionAddress);
+        Common::Singleton<Core::Emulator>::Instance()->Shutdown();
+    }
+    return previous_unhandled_filter ? previous_unhandled_filter(pExp) : EXCEPTION_CONTINUE_SEARCH;
+}
+
 #else
 
 static std::string DisassembleInstruction(void* code_address) {
@@ -249,6 +269,7 @@ static s32 NativeSiCodeToGuest(s32 sig, s32 code) {
 
 void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
     using namespace Libraries::Kernel;
+    const Common::FatalScope fatal_scope;
     auto* thread = g_curthread;
     const auto* signals = Signals::Instance();
 
@@ -331,6 +352,7 @@ SignalDispatch::SignalDispatch() {
 #if defined(_WIN32)
     ASSERT_MSG(handle = AddVectoredExceptionHandler(0, SignalHandler),
                "Failed to register exception handler.");
+    previous_unhandled_filter = SetUnhandledExceptionFilter(UnhandledFilter);
 #else
     struct sigaction action{};
     action.sa_sigaction = SignalHandler;
