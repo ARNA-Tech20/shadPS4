@@ -15,6 +15,7 @@
 #include "imgui/imgui_std.h"
 #include "imgui_internal.h"
 #include "options.h"
+#include "video_core/frame_capture.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "widget/frame_dump.h"
 #include "widget/frame_graph.h"
@@ -418,6 +419,16 @@ void L::Draw() {
         ImVec2 pos = ImVec2(10, 10);
         ImU32 color = IM_COL32(255, 255, 255, 255);
         ImGui::GetForegroundDrawList()->AddText(pos, color, "Emulation Paused");
+    }
+
+    if (const auto message = VideoCore::FrameCapture::Message(); !message.empty()) {
+        const ImVec2 pos{10.0f, 34.0f};
+        const ImVec2 size = CalcTextSize(message.c_str());
+        auto* draw_list = GetForegroundDrawList();
+        draw_list->AddRectFilled({pos.x - 6.0f, pos.y - 4.0f},
+                                 {pos.x + size.x + 6.0f, pos.y + size.y + 4.0f},
+                                 IM_COL32(0, 0, 0, 190), 4.0f);
+        draw_list->AddText(pos, IM_COL32(255, 255, 255, 255), message.c_str());
     }
 
     if (show_simple_fps) {

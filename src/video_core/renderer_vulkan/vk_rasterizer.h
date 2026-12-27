@@ -6,6 +6,7 @@
 #include "common/recursive_lock.h"
 #include "common/sx_lock.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/frame_capture.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -134,6 +135,13 @@ private:
 
     void FlushPeriodically();
 
+    /// ArnaSX: frame capture (vk_rasterizer_capture.cpp).
+    std::optional<VideoCore::FrameCapture::Source> PreparePicture(
+        const VideoCore::FrameCapture::Written& written);
+    void BeginCapturedOperation(bool is_compute);
+    void RecordOperation(const Pipeline* pipeline, std::string line);
+    void RecordDraw(const GraphicsPipeline* pipeline, std::string_view kind);
+
     bool IsComputeMetaClear(const Pipeline* pipeline);
     bool IsComputeImageCopy(const Pipeline* pipeline);
     bool IsComputeImageClear(const Pipeline* pipeline);
@@ -192,6 +200,9 @@ private:
 
     bool attachment_feedback_loop{};
     bool needs_barrier{};
+
+    u32 num_bound_images{};
+    VideoCore::FrameCapture frame_capture;
 };
 
 } // namespace Vulkan

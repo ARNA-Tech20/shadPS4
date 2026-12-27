@@ -44,7 +44,9 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
       pipeline_cache{instance, scheduler, liverpool, buffer_cache.GetSparsePageShift()},
       host_markers_enabled{EmulatorSettings.IsVkHostMarkersEnabled()},
       guest_markers_enabled{EmulatorSettings.IsVkGuestMarkersEnabled()},
-      submit_draw_interval{EmulatorSettings.GetSubmitDrawInterval()} {
+      submit_draw_interval{EmulatorSettings.GetSubmitDrawInterval()},
+      frame_capture{instance, scheduler,
+                    [this](const auto& written) { return PreparePicture(written); }} {
     if (!EmulatorSettings.IsNullGPU()) {
         liverpool->BindRasterizer(this);
     }
@@ -190,14 +192,20 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
 
     FlushPeriodically();
     scheduler.PopPendingOperations();
+    if (VideoCore::FrameCapture::IsActive()) [[unlikely]] {
+        BeginCapturedOperation(false);
+    }
 
     if (!FilterDraw()) {
+        VideoCore::FrameCapture::Note(
+            "draw done as a clear elimination, resolve or depth copy, or without primitives");
         return;
     }
 
     const auto& regs = liverpool->regs;
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
     if (!pipeline) {
+        VideoCore::FrameCapture::Note("draw skipped, no pipeline");
         return;
     }
 
@@ -236,6 +244,10 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     }
     DebugState.IncDrawCall();
 
+    if (VideoCore::FrameCapture::IsRecording()) [[unlikely]] {
+        RecordDraw(pipeline, is_indexed ? "indexed" : "auto");
+    }
+
     ResetBindings(false);
 }
 
@@ -246,8 +258,13 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
 
     FlushPeriodically();
     scheduler.PopPendingOperations();
+    if (VideoCore::FrameCapture::IsActive()) [[unlikely]] {
+        BeginCapturedOperation(false);
+    }
 
     if (!FilterDraw()) {
+        VideoCore::FrameCapture::Note(
+            "draw done as a clear elimination, resolve or depth copy, or without primitives");
         return;
     }
 
@@ -258,6 +275,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     };
     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline(params);
     if (!pipeline) {
+        VideoCore::FrameCapture::Note("draw skipped, no pipeline");
         return;
     }
 
@@ -319,6 +337,10 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
         DebugState.IncDrawCall();
     }
 
+    if (VideoCore::FrameCapture::IsRecording()) [[unlikely]] {
+        RecordDraw(pipeline, is_indexed ? "indexed indirect" : "auto indirect");
+    }
+
     ResetBindings(false);
 }
 
@@ -327,19 +349,25 @@ void Rasterizer::DispatchDirect() {
 
     FlushPeriodically();
     scheduler.PopPendingOperations();
+    if (VideoCore::FrameCapture::IsActive()) [[unlikely]] {
+        BeginCapturedOperation(true);
+    }
 
     const auto& cs_program = liverpool->GetCsRegs();
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        VideoCore::FrameCapture::Note("dispatch skipped, no pipeline");
         return;
     }
 
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
     if (ExecuteShaderHLE(cs, liverpool->regs, cs_program, *this)) {
+        VideoCore::FrameCapture::Note("dispatch done by built-in code");
         return;
     }
 
     if (!BindResources(pipeline)) {
+        VideoCore::FrameCapture::Note("dispatch done as an image copy or clear");
         return;
     }
 
@@ -354,6 +382,10 @@ void Rasterizer::DispatchDirect() {
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
     DebugState.IncDispatch();
+    if (VideoCore::FrameCapture::IsRecording()) [[unlikely]] {
+        RecordOperation(pipeline, fmt::format("dispatch {}x{}x{}", cs_program.dim_x,
+                                              cs_program.dim_y, cs_program.dim_z));
+    }
 
     ResetBindings(true);
 }
@@ -363,14 +395,19 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
 
     FlushPeriodically();
     scheduler.PopPendingOperations();
+    if (VideoCore::FrameCapture::IsActive()) [[unlikely]] {
+        BeginCapturedOperation(true);
+    }
 
     const auto& cs_program = liverpool->GetCsRegs();
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        VideoCore::FrameCapture::Note("dispatch skipped, no pipeline");
         return;
     }
 
     if (!BindResources(pipeline)) {
+        VideoCore::FrameCapture::Note("dispatch done as an image copy or clear");
         return;
     }
 
@@ -389,6 +426,9 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
     cmdbuf.dispatchIndirect(buffer->Handle(), base);
     DebugState.IncDispatch();
+    if (VideoCore::FrameCapture::IsRecording()) [[unlikely]] {
+        RecordOperation(pipeline, fmt::format("dispatch indirect at {:#x}", address + offset));
+    }
 
     ResetBindings(true);
 }
@@ -457,6 +497,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         uses_dma |= stage->uses_dma;
     }
     BindTextures(num_images);
+    num_bound_images = num_images;
 
     if (uses_dma) {
         buffer_cache.SynchronizeDmaBuffers();

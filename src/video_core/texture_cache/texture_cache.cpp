@@ -13,6 +13,7 @@
 #include "core/memory/kernel.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/frame_capture.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -152,6 +153,9 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
     const auto download =
         runtime.GetStagingPool().Request(copy_size, MemoryType::HostCached, 16, !is_sync);
 
+    if (FrameCapture::IsRecording()) {
+        FrameCapture::Note("downloaded to memory: {}", FrameCapture::Describe(image));
+    }
     tile_manager.TileImage(image, buffer_copies, download.buffer, download.offset);
 
     const auto write_data = [this, image_id, image_addr, copy_size, download, discard_buffer_cache,
@@ -241,7 +245,15 @@ void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
         VAddr next_end = 0;
         ForEachImageWithAddress(next, [&](ImageId image_id, Image& image) {
             if (image.info.guest_address != next) {
+                if (FrameCapture::IsRecording()) {
+                    FrameCapture::Note("buffer write at {:#x}+{:#x} overlaps, without updating, {}",
+                                       address, max_size, FrameCapture::Describe(image));
+                }
                 return;
+            }
+            if (FrameCapture::IsRecording()) {
+                FrameCapture::Note("buffer write at {:#x}+{:#x} updates {}", address, max_size,
+                                   FrameCapture::Describe(image));
             }
             // Ensure image is reuploaded when accessed again.
             image.flags |= ImageFlagBits::GpuDirty;
@@ -599,6 +611,11 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     if (src_has_gpu_data) {
         runtime.CopyImage(&src_image, &new_image);
     }
+    if (FrameCapture::IsRecording()) {
+        FrameCapture::Note("img{} expanded to {}{}", src_image.image_uid,
+                           FrameCapture::Describe(new_image),
+                           src_has_gpu_data ? ", contents copied" : "");
+    }
     FreeImage(image_id);
 
     return new_image_id;
@@ -680,6 +697,9 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     if (!image_id) {
         image_id = slot_images.Insert(instance, runtime, slot_image_views, info);
         RegisterImage(image_id);
+        if (FrameCapture::IsRecording()) {
+            FrameCapture::Note("created: {}", FrameCapture::Describe(slot_images[image_id]));
+        }
     }
 
     Image& image = slot_images[image_id];
@@ -935,6 +955,9 @@ void TextureCache::RefreshImage(Image& image) {
         copy.bufferOffset += offset;
     }
 
+    if (FrameCapture::IsRecording()) {
+        FrameCapture::Note("uploaded from memory: {}", FrameCapture::Describe(image));
+    }
     runtime.UploadImage(&image, buffer, image_copies);
 }
 
@@ -1261,6 +1284,10 @@ void TextureCache::DeleteImage(ImageId image_id) {
     Image& image = slot_images[image_id];
     ASSERT_MSG(image.IsUntracked(), "Image was not untracked");
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered), "Image was not unregistered");
+    if (FrameCapture::IsRecording()) {
+        FrameCapture::Note("deleted: img{}", image.image_uid);
+        FrameCapture::Forget(image.image_uid);
+    }
 
     // Remove any registered meta areas.
     const auto& meta_info = image.info.meta_info;

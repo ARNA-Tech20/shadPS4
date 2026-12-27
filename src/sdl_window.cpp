@@ -28,6 +28,7 @@
 #include "input/input_handler.h"
 #include "input/input_mouse.h"
 #include "sdl_window.h"
+#include "video_core/frame_capture.h"
 #include "video_core/renderdoc.h"
 
 #ifdef __APPLE__
@@ -385,6 +386,16 @@ Uint32 wheelOffCallback(void* og_event, Uint32 timer_id, Uint32 interval) {
 
 void WindowSDL::OnKeyboardMouseInput(const SDL_Event* event) {
     using Libraries::Pad::OrbisPadButtonDataOffset;
+
+    // ArnaSX: Ctrl+F9 records what the GPU does in a few frames. F9 alone is a hotkey, and
+    // Ctrl+Alt+F9 belongs to the developer tools.
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_F9 &&
+        (event->key.mod & SDL_KMOD_CTRL) != 0 && (event->key.mod & SDL_KMOD_ALT) == 0) {
+        if (!event->key.repeat) {
+            VideoCore::FrameCapture::Request();
+        }
+        return;
+    }
 
     // get the event's id, if it's keyup or keydown
     const bool input_down = event->type == SDL_EVENT_KEY_DOWN ||
