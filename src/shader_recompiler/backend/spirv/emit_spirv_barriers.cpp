@@ -14,9 +14,17 @@ void MemoryBarrier(EmitContext& ctx, spv::Scope scope) {
     ctx.OpMemoryBarrier(ctx.ConstU32(static_cast<u32>(scope)),
                         ctx.ConstU32(static_cast<u32>(semantics)));
 }
+
+/// The other stages have no workgroup, so there is nothing to wait for.
+bool HasWorkgroup(const EmitContext& ctx) {
+    return ctx.sw_stage == SwStage::Compute || ctx.sw_stage == SwStage::TessellationControl;
+}
 } // Anonymous namespace
 
 void EmitBarrier(EmitContext& ctx) {
+    if (!HasWorkgroup(ctx)) {
+        return;
+    }
     const auto execution{spv::Scope::Workgroup};
     spv::Scope memory;
     spv::MemorySemanticsMask memory_semantics;
@@ -41,6 +49,9 @@ void EmitSubgroupBarrier(EmitContext& ctx) {
 }
 
 void EmitWorkgroupMemoryBarrier(EmitContext& ctx) {
+    if (!HasWorkgroup(ctx)) {
+        return;
+    }
     MemoryBarrier(ctx, spv::Scope::Workgroup);
 }
 

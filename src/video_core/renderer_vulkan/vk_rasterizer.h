@@ -133,6 +133,16 @@ private:
 
     void ResetBindings(bool is_compute);
 
+    /// Does one draw or dispatch, or leaves it out with a line in the log when it needs something
+    /// this build does not support.
+    template <typename Work>
+    void Attempt(std::string_view what, bool is_compute, Work&& work);
+    void EmitDraw(bool is_indexed, u32 index_offset);
+    void EmitDrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride, u32 max_count,
+                          VAddr count_address, u16 vertex_sgpr_offset, u16 instance_sgpr_offset);
+    void EmitDispatchDirect();
+    void EmitDispatchIndirect(VAddr address, u32 offset, u32 size);
+
     void FlushPeriodically();
 
     /// ArnaSX: frame capture (vk_rasterizer_capture.cpp).
@@ -193,6 +203,7 @@ private:
     };
     std::vector<BoundBuffer> bound_buffers;
     std::vector<VideoCore::ImageId> bound_images;
+    std::vector<std::pair<VAddr, u64>> written_ranges;
 
     u32 set_write_index{};
     Pipeline::DescriptorWrites set_writes;

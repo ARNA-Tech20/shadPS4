@@ -478,6 +478,7 @@ void PageManager::OnGpuUnmap(VAddr address, size_t size) {
 }
 
 void PageManager::UpdatePageWatchers(VAddr addr, u64 size, PageOp write_op) const {
+    const Common::FatalScope fatal;
     impl->UpdatePageWatchers(addr, size, write_op);
 }
 
@@ -485,6 +486,7 @@ void PageManager::UpdatePageWatchersForRegion(VAddr base_addr, const Bounds& bou
                                               const RegionBits& write_mask,
                                               const RegionBits& read_mask, PageOp write_op,
                                               PageOp read_op) const {
+    const Common::FatalScope fatal;
     impl->UpdatePageWatchersForRegion(base_addr, bounds, write_mask, read_mask, write_op, read_op);
 }
 

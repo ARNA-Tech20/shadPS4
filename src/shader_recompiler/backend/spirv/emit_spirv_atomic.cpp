@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/assert.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 #include "shader_recompiler/ir/microinstruction.h"
@@ -47,6 +48,7 @@ static Id FixImageAtomicCoords(EmitContext& ctx, Id coords, AmdGpu::ImageType im
 
 static Id GetImageAtomicPointer(EmitContext& ctx, u32 handle, Id coords, bool is_float) {
     const auto& texture = ctx.images[handle & 0xFFFF];
+    ASSERT_MSG(texture.is_integer != is_float, "Image atomic on a texel of the wrong type");
     const Id spv_pointer_type = is_float ? ctx.image_f32 : ctx.image_u32;
     return ctx.OpImageTexelPointer(spv_pointer_type, texture.id,
                                    FixImageAtomicCoords(ctx, coords, texture.view_type),

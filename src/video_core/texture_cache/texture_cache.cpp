@@ -108,22 +108,11 @@ void TextureCache::ProcessDownloadImages() {
     scheduler.PopPendingOperations();
 }
 
-void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags flags) {
-    Image& image = slot_images[image_id];
-    if (False(image.flags & ImageFlagBits::GpuModified)) {
-        return;
-    }
-    const auto image_addr = image.info.guest_address;
-    const auto image_size = image.info.guest_size;
-    const auto image_mips = image.info.resources.levels;
-    const auto is_sync = True(flags & DownloadMemoryFlags::Sync);
-    const auto is_priority = True(flags & DownloadMemoryFlags::Priority);
-    const auto discard_buffer_cache = True(flags & DownloadMemoryFlags::DiscardBufferCache);
-    ASSERT(!(is_sync && is_priority));
-
-    u32 copy_size = 0;
+boost::container::small_vector<vk::BufferImageCopy, 8> TextureCache::MakeDownloadCopies(
+    const Image& image, u32& copy_size) {
+    copy_size = 0;
     boost::container::small_vector<vk::BufferImageCopy, 8> buffer_copies;
-    for (u32 mip = 0; mip < image_mips; ++mip) {
+    for (u32 mip = 0; mip < image.info.resources.levels; ++mip) {
         const u32 width = std::max(image.info.size.width >> mip, 1u);
         const u32 height = std::max(image.info.size.height >> mip, 1u);
         const u32 depth =
@@ -146,6 +135,23 @@ void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags fla
         });
         copy_size += mip_size;
     }
+    return buffer_copies;
+}
+
+void TextureCache::DownloadImageMemory(ImageId image_id, DownloadMemoryFlags flags) {
+    Image& image = slot_images[image_id];
+    if (False(image.flags & ImageFlagBits::GpuModified)) {
+        return;
+    }
+    const auto image_addr = image.info.guest_address;
+    const auto image_size = image.info.guest_size;
+    const auto is_sync = True(flags & DownloadMemoryFlags::Sync);
+    const auto is_priority = True(flags & DownloadMemoryFlags::Priority);
+    const auto discard_buffer_cache = True(flags & DownloadMemoryFlags::DiscardBufferCache);
+    ASSERT(!(is_sync && is_priority));
+
+    u32 copy_size = 0;
+    auto buffer_copies = MakeDownloadCopies(image, copy_size);
     if (buffer_copies.empty()) {
         return;
     }
@@ -236,30 +242,127 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size) {
     }
 }
 
-void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
-    // Mark the image at the written address, then follow images stored right after it
-    // (e.g. the chroma planes after a luma plane).
-    const VAddr end = address + max_size;
-    VAddr next = address;
-    while (next < end) {
+bool TextureCache::HoldsOnlyCopy(Image& image) {
+    return !image.depth_id && image.CanBeDownloaded() &&
+           False(image.flags & ImageFlagBits::MaybeOverwritten);
+}
+
+bool TextureCache::IsLikelyWritten(const Image& image, VAddr address, size_t size) {
+    // A binding that begins outside the image and is larger than it says nothing about this image:
+    // games bind whole pools for writing.
+    return address >= image.info.guest_address || size <= image.info.guest_size;
+}
+
+void TextureCache::PublishImage(Image& image) {
+    u32 copy_size = 0;
+    auto buffer_copies = MakeDownloadCopies(image, copy_size);
+    ASSERT(copy_size <= image.info.guest_size);
+    if (FrameCapture::IsRecording()) {
+        FrameCapture::Note("moved to the buffer cache: {}", FrameCapture::Describe(image));
+    }
+    // Obtaining the buffer keeps the bytes between levels.
+    const auto [buffer, offset] = buffer_cache.ObtainBuffer(
+        image.info.guest_address, image.info.guest_size, ObtainBufferFlags::IsWritten);
+    tile_manager.TileImage(image, buffer_copies, buffer, offset);
+    image.flags &= ~ImageFlagBits::GpuModified;
+}
+
+void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t size, BufferWrite write) {
+    boost::container::small_vector<ImageId, 8> written;
+    // Images stored right after the one at the written address belong to the same write, e.g. the
+    // chroma planes after a luma plane.
+    const VAddr end = address + size;
+    for (VAddr next = address; next < end;) {
         VAddr next_end = 0;
         ForEachImageWithAddress(next, [&](ImageId image_id, Image& image) {
             if (image.info.guest_address != next) {
-                if (FrameCapture::IsRecording()) {
-                    FrameCapture::Note("buffer write at {:#x}+{:#x} overlaps, without updating, {}",
-                                       address, max_size, FrameCapture::Describe(image));
-                }
                 return;
             }
-            if (FrameCapture::IsRecording()) {
-                FrameCapture::Note("buffer write at {:#x}+{:#x} updates {}", address, max_size,
-                                   FrameCapture::Describe(image));
-            }
-            // Ensure image is reuploaded when accessed again.
-            image.flags |= ImageFlagBits::GpuDirty;
+            written.push_back(image_id);
             next_end = std::max<VAddr>(next_end, next + image.info.guest_size);
         });
         next = next_end > next ? next_end : end;
+    }
+    ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
+        if (std::ranges::find(written, image_id) == written.end()) {
+            bool take = false;
+            if (image.info.num_samples == 1 && !image.depth_id) {
+                const bool likely =
+                    write == BufferWrite::Range ||
+                    (IsLikelyWritten(image, address, size) && !image.binding.is_target);
+                take = likely && (!image.HasGpuValidData() || HoldsOnlyCopy(image));
+                if (!likely) {
+                    image.flags |= ImageFlagBits::MaybeOverwritten;
+                }
+            }
+            if (!take) {
+                if (FrameCapture::IsRecording()) {
+                    FrameCapture::Note("buffer write at {:#x}+{:#x} overlaps, without updating, {}",
+                                       address, size, FrameCapture::Describe(image));
+                }
+                return;
+            }
+            written.push_back(image_id);
+        }
+        if (FrameCapture::IsRecording()) {
+            FrameCapture::Note("buffer write at {:#x}+{:#x} updates {}", address, size,
+                               FrameCapture::Describe(image));
+        }
+    });
+    std::ranges::sort(written, {},
+                      [this](ImageId image_id) { return slot_images[image_id].gpu_write_order; });
+    for (const ImageId image_id : written) {
+        Image& image = slot_images[image_id];
+        const bool replaced = write == BufferWrite::Range && address <= image.info.guest_address &&
+                              image.info.guest_address + image.info.guest_size <= end;
+        if (!replaced && HoldsOnlyCopy(image)) {
+            {
+                std::scoped_lock lk{image.mutex};
+                MarkDirtyIfEdgesModified(image);
+            }
+            if (image.HasGpuValidData()) {
+                PublishImage(image);
+            }
+        }
+        // Ensure image is reuploaded when accessed again.
+        image.flags |= ImageFlagBits::GpuDirty;
+    }
+}
+
+void TextureCache::InvalidateReadImage(ImageId image_id, VAddr address, size_t size) {
+    Image& image = slot_images[image_id];
+    if (!image.Overlaps(address, size) || image.info.num_samples > 1 || image.depth_id) {
+        return;
+    }
+    if (image.info.guest_address == address ||
+        (IsLikelyWritten(image, address, size) && !image.HasGpuValidData())) {
+        image.flags |= ImageFlagBits::GpuDirty;
+    }
+}
+
+bool TextureCache::IsPartOfGpuImage(VAddr address, size_t size) {
+    bool part = false;
+    ForEachImageInRegion(address, size, [&](ImageId, Image& image) {
+        const VAddr image_end = image.info.guest_address + image.info.guest_size;
+        part |= (address > image.info.guest_address || address + size < image_end) &&
+                HoldsOnlyCopy(image);
+    });
+    return part;
+}
+
+void TextureCache::PublishOverlaps(VAddr address, size_t size) {
+    boost::container::small_vector<ImageId, 8> written;
+    ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
+        if (image.info.guest_address != address && HoldsOnlyCopy(image)) {
+            written.push_back(image_id);
+        }
+    });
+    std::ranges::sort(written, {},
+                      [this](ImageId image_id) { return slot_images[image_id].gpu_write_order; });
+    for (const ImageId image_id : written) {
+        Image& image = slot_images[image_id];
+        PublishImage(image);
+        image.flags |= ImageFlagBits::GpuDirty;
     }
 }
 
@@ -625,6 +728,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     const auto& info = desc.info;
 
     ASSERT(info.guest_address != 0);
+    ASSERT_MSG((info.guest_address & 0xff) == 0, "Unaligned image at {:#x}", info.guest_address);
 
     SmallVector<ImageId, 8> image_ids;
     ForEachImageInRegion(info.guest_address, info.guest_size,
@@ -750,7 +854,7 @@ ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure
 ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     if (desc.type == BindingType::Storage) {
-        image.flags |= ImageFlagBits::GpuModified;
+        image.MarkGpuModified();
         if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8) &&
             image.info.guest_address != 0) {
             std::unique_lock lk{download_images_mutex};
@@ -788,7 +892,7 @@ void TextureCache::UnregisterMeta(VAddr address, u64 owner_uid) {
 
 ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
-    image.flags |= ImageFlagBits::GpuModified;
+    image.MarkGpuModified();
     if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8)) {
         std::unique_lock lk{download_images_mutex};
         download_images.emplace(image_id);
@@ -830,7 +934,7 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
 
 ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
-    image.flags |= ImageFlagBits::GpuModified;
+    image.MarkGpuModified();
     image.usage.depth_target = 1u;
     UpdateImage(image_id);
 
@@ -966,9 +1070,11 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
                                      const bool is_depth) {
     // Compare and plain uses of one S# need separate samplers.
     const u64 hash = HashCombine(XXH3_64bits(&sharp, sizeof(sharp)), is_depth);
-    const auto [it, new_sampler] = samplers.try_emplace(hash);
-    if (new_sampler) {
-        it->second = slot_samplers.Insert(instance, sharp, border_color_base, is_depth);
+    auto it = samplers.find(hash);
+    if (it == samplers.end()) {
+        // The sampler comes first, a description the host cannot follow leaves no entry.
+        const auto sampler_id = slot_samplers.Insert(instance, sharp, border_color_base, is_depth);
+        it = samplers.emplace(hash, sampler_id).first;
         Sampler& sampler = slot_samplers[it->second];
         sampler.hash = hash;
         sampler_lru_cache.Insert(sampler, gc_tick);
@@ -980,6 +1086,7 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
 }
 
 void TextureCache::RegisterImage(ImageId image_id) {
+    const Common::FatalScope fatal;
     Image& image = slot_images[image_id];
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
@@ -999,6 +1106,7 @@ void TextureCache::RegisterImage(ImageId image_id) {
 }
 
 void TextureCache::UnregisterImage(ImageId image_id) {
+    const Common::FatalScope fatal;
     Image& image = slot_images[image_id];
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already unregistered image");
@@ -1281,6 +1389,7 @@ void TextureCache::TouchImage(Image& image) {
 }
 
 void TextureCache::DeleteImage(ImageId image_id) {
+    const Common::FatalScope fatal;
     Image& image = slot_images[image_id];
     ASSERT_MSG(image.IsUntracked(), "Image was not untracked");
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered), "Image was not unregistered");

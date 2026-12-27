@@ -124,8 +124,26 @@ public:
     /// Invalidates any image in the logical page range.
     void InvalidateMemory(VAddr addr, size_t size);
 
-    /// Marks an image as dirty if it exists at the provided address.
-    void InvalidateMemoryFromGPU(VAddr address, size_t max_size);
+    /// The bytes a GPU buffer write is about to change. A copy or fill writes its whole range,
+    /// while a shader binding only bounds where the shader may write.
+    enum class BufferWrite { Range, Binding };
+
+    /// Hands the images under a GPU buffer write over to the buffer cache: contents only the image
+    /// holds move there first, and the next use of the image reads the buffer. Must come before the
+    /// buffer is obtained.
+    void InvalidateMemoryFromGPU(VAddr address, size_t size, BufferWrite write);
+
+    /// Marks an image a draw or dispatch read as dirty when its shaders could also write its memory
+    /// through the bound buffer range.
+    void InvalidateReadImage(ImageId image_id, VAddr address, size_t size);
+
+    /// True if the range is part of an image whose other contents only the image holds. The CPU
+    /// cannot write such a range without losing them.
+    [[nodiscard]] bool IsPartOfGpuImage(VAddr address, size_t size);
+
+    /// Gives the buffer cache the contents of GPU-written images that overlap the range but begin
+    /// elsewhere. An image at the range's address is synchronized when the buffer is obtained.
+    void PublishOverlaps(VAddr address, size_t size);
 
     /// Marks all images as maybe GPU dirty within the provided range.
     void MarkAsMaybeGpuDirty(VAddr addr, size_t size);
@@ -378,6 +396,19 @@ private:
     void MarkDirtyIfEdgesModified(Image& image);
 
     void MarkAsMaybeDirty(ImageId image_id, Image& image);
+
+    /// Copies describing every level of the image in guest layout.
+    static boost::container::small_vector<vk::BufferImageCopy, 8> MakeDownloadCopies(
+        const Image& image, u32& copy_size);
+
+    /// True when the image can be copied to a buffer and is known to hold the newest contents.
+    static bool HoldsOnlyCopy(Image& image);
+
+    /// True when a buffer binding likely covers the image for its own sake.
+    static bool IsLikelyWritten(const Image& image, VAddr address, size_t size);
+
+    /// Moves the contents of a GPU-written image to the buffer cache, which then owns them.
+    void PublishImage(Image& image);
 
     void RegisterMeta(VAddr address, MetaDataInfo info);
     void UnregisterMeta(VAddr address, u64 owner_uid);

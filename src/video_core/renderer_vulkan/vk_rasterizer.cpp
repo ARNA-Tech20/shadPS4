@@ -187,7 +187,40 @@ void Rasterizer::EliminateFastClear() {
     ScopeMarkerEnd();
 }
 
+template <typename Work>
+void Rasterizer::Attempt(std::string_view what, bool is_compute, Work&& work) {
+    try {
+        const Common::RecoverableScope recoverable;
+        work();
+    } catch (const Common::RecoverableError& error) {
+        ReportSkipped(what, error.what());
+        VideoCore::FrameCapture::Note("{} skipped: {}", what, error.what());
+        ResetBindings(is_compute);
+    }
+}
+
 void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+    Attempt("Draw", false, [&] { EmitDraw(is_indexed, index_offset); });
+}
+
+void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride,
+                              u32 max_count, VAddr count_address, u16 vertex_sgpr_offset,
+                              u16 instance_sgpr_offset) {
+    Attempt("Indirect draw", false, [&] {
+        EmitDrawIndirect(is_indexed, arg_address, offset, stride, max_count, count_address,
+                         vertex_sgpr_offset, instance_sgpr_offset);
+    });
+}
+
+void Rasterizer::DispatchDirect() {
+    Attempt("Dispatch", true, [&] { EmitDispatchDirect(); });
+}
+
+void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
+    Attempt("Indirect dispatch", true, [&] { EmitDispatchIndirect(address, offset, size); });
+}
+
+void Rasterizer::EmitDraw(bool is_indexed, u32 index_offset) {
     RENDERER_TRACE;
 
     FlushPeriodically();
@@ -251,9 +284,9 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     ResetBindings(false);
 }
 
-void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride,
-                              u32 max_count, VAddr count_address, u16 vertex_sgpr_offset,
-                              u16 instance_sgpr_offset) {
+void Rasterizer::EmitDrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u32 stride,
+                                  u32 max_count, VAddr count_address, u16 vertex_sgpr_offset,
+                                  u16 instance_sgpr_offset) {
     RENDERER_TRACE;
 
     FlushPeriodically();
@@ -344,7 +377,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     ResetBindings(false);
 }
 
-void Rasterizer::DispatchDirect() {
+void Rasterizer::EmitDispatchDirect() {
     RENDERER_TRACE;
 
     FlushPeriodically();
@@ -390,7 +423,7 @@ void Rasterizer::DispatchDirect() {
     ResetBindings(true);
 }
 
-void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
+void Rasterizer::EmitDispatchIndirect(VAddr address, u32 offset, u32 size) {
     RENDERER_TRACE;
 
     FlushPeriodically();
@@ -656,6 +689,11 @@ void Rasterizer::ResetBindings(bool is_compute) {
         auto& image = texture_cache.GetImage(image_id);
         if (image.binding.is_target || image.binding.is_storage) {
             image.InvalidateSubrects();
+        } else {
+            // Binding refreshed the image before the shader wrote the memory it came from.
+            for (const auto& [address, size] : written_ranges) {
+                texture_cache.InvalidateReadImage(image_id, address, size);
+            }
         }
         image.binding = {};
     }
@@ -666,6 +704,7 @@ void Rasterizer::ResetBindings(bool is_compute) {
     }
     bound_images.clear();
     bound_buffers.clear();
+    written_ranges.clear();
     needs_barrier = false;
 }
 
@@ -908,6 +947,12 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 if (desc.is_formatted) {
                     flags |= VideoCore::ObtainBufferFlags::IsTexelBuffer;
                 }
+                if (desc.is_written) {
+                    // Images sharing the memory give it their contents before it changes.
+                    texture_cache.InvalidateMemoryFromGPU(
+                        vsharp.base_address, size, VideoCore::TextureCache::BufferWrite::Binding);
+                    written_ranges.emplace_back(vsharp.base_address, size);
+                }
                 const auto [buffer, offset] =
                     buffer_cache.ObtainBuffer(vsharp.base_address, size, flags);
                 const u64 offset_aligned = Common::AlignDown(offset, alignment);
@@ -919,10 +964,6 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
                 bound_buffers.emplace_back(buffer, offset, size, src_access);
-                if (desc.is_written) {
-                    // Raw storage-buffer writes can also make an aliased cached image stale.
-                    texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
-                }
                 needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
             }
         }
@@ -1344,11 +1385,14 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
                "FillBuffer address and size must be a multiple of 4 bytes");
     if (!is_gds) {
         texture_cache.ClearMeta(address);
-        if (!buffer_cache.IsRegionGpuModified(address, num_bytes)) {
+        if (!buffer_cache.IsRegionGpuModified(address, num_bytes) &&
+            !texture_cache.IsPartOfGpuImage(address, num_bytes)) {
             u32* buffer = std::bit_cast<u32*>(address);
             std::fill(buffer, buffer + (num_bytes / sizeof(u32)), value);
             return;
         }
+        texture_cache.InvalidateMemoryFromGPU(address, num_bytes,
+                                              VideoCore::TextureCache::BufferWrite::Range);
     }
     const auto [buffer, offset] = [&] -> std::pair<const VideoCore::Buffer*, u64> {
         if (is_gds) {
@@ -1361,7 +1405,11 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
 }
 
 void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds) {
-    if (!dst_gds && !buffer_cache.IsRegionGpuModified(dst, num_bytes)) {
+    if (!src_gds) {
+        texture_cache.PublishOverlaps(src, num_bytes);
+    }
+    if (!dst_gds && !buffer_cache.IsRegionGpuModified(dst, num_bytes) &&
+        !texture_cache.IsPartOfGpuImage(dst, num_bytes)) {
         if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
             !texture_cache.FindImageFromRange(src, num_bytes)) {
             // Both buffers were not transferred to GPU yet. Can safely copy in host memory.
@@ -1369,7 +1417,10 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
             return;
         }
     }
-    texture_cache.InvalidateMemoryFromGPU(dst, num_bytes);
+    if (!dst_gds) {
+        texture_cache.InvalidateMemoryFromGPU(dst, num_bytes,
+                                              VideoCore::TextureCache::BufferWrite::Range);
+    }
     const auto* gds_buffer = buffer_cache.GetGdsBuffer();
     const auto [src_buffer, src_offset] = [&] -> std::pair<const VideoCore::Buffer*, u64> {
         if (src_gds) {

@@ -57,7 +57,7 @@ struct PhiScc {
     u64 hash{};
     InstList phis;
 
-    bool HasCommonOp(CommonOp& out) const noexcept {
+    bool HasCommonOp(CommonOp& out) const {
         out = {};
         for (const IR::Inst* phi : phis) {
             for (size_t i = 0; i < phi->NumArgs(); ++i) {

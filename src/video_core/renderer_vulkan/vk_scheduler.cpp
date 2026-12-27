@@ -92,6 +92,7 @@ void Scheduler::EndRendering() {
 }
 
 vk::CommandBuffer Scheduler::UploadCommandBuffer() {
+    const Common::FatalScope fatal;
     auto& upload_cmdbuf = sessions.back().upload;
     if (upload_cmdbuf) {
         return upload_cmdbuf;
@@ -123,6 +124,7 @@ void Scheduler::Finish() {
 }
 
 void Scheduler::Wait(u64 tick) {
+    const Common::FatalScope fatal;
     if (tick >= work_semaphore.CurrentTick()) {
         // Make sure we are not waiting for the current tick without signalling
         SubmitInfo info{};
@@ -135,6 +137,7 @@ void Scheduler::PopPendingOperations() {
     if (pending_ops_empty.load(std::memory_order_relaxed)) {
         return;
     }
+    const Common::FatalScope fatal;
     std::unique_lock lk(pending_ops_mutex);
     work_semaphore.Refresh();
     while (!pending_ops.empty() && work_semaphore.IsFree(pending_ops.front().gpu_tick)) {
@@ -187,6 +190,8 @@ void Scheduler::EndSession() {
 }
 
 void Scheduler::SubmitExecution(SubmitInfo& info) {
+    // Nothing can be drawn after a lost device or a queue that takes no more work.
+    const Common::FatalScope fatal;
     std::scoped_lock lk{submit_mutex};
     const u64 signal_value = work_semaphore.NextTick();
 

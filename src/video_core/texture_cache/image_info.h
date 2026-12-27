@@ -37,11 +37,11 @@ struct ImageProperties {
 
 struct ImageInfo {
     ImageInfo() = default;
-    ImageInfo(const Libraries::VideoOut::BufferAttributeGroup& group, VAddr cpu_address) noexcept;
-    ImageInfo(const AmdGpu::ColorBuffer& buffer, AmdGpu::CbDbExtent hint) noexcept;
+    ImageInfo(const Libraries::VideoOut::BufferAttributeGroup& group, VAddr cpu_address);
+    ImageInfo(const AmdGpu::ColorBuffer& buffer, AmdGpu::CbDbExtent hint);
     ImageInfo(const AmdGpu::DepthBuffer& buffer, u32 num_slices, VAddr htile_address,
-              AmdGpu::CbDbExtent hint, bool write_buffer = false) noexcept;
-    ImageInfo(const AmdGpu::Image& sharp, const Shader::ImageResource& desc) noexcept;
+              AmdGpu::CbDbExtent hint, bool write_buffer = false);
+    ImageInfo(const AmdGpu::Image& sharp, const Shader::ImageResource& desc);
 
     bool IsTiled() const {
         return tile_mode != AmdGpu::TileMode::DisplayLinearAligned;
@@ -70,7 +70,7 @@ struct ImageInfo {
                tile_mode == info.tile_mode && bank_swizzle == info.bank_swizzle &&
                alt_tile == info.alt_tile && mips_layout[0].pitch == info.mips_layout[0].pitch;
     }
-    void UpdateSize() noexcept;
+    void UpdateSize();
 
     struct {
         VAddr cmask_addr;

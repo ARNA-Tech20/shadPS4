@@ -352,6 +352,8 @@ public:
         const Id index{OpShiftRightLogical(U32[1], offset, shift_id)};
         const SharedDefinition& def = is_scratch ? shared_scratch_def : shared_guest_def;
         auto [shared_mem, result_type] = def.Alias(pointer_type);
+        ASSERT_MSG(Sirit::ValidId(shared_mem),
+                   "Shared memory access in a shader that has no shared memory");
         if (info.uses_aliased_shared_memory) {
             return OpAccessChain(result_type, shared_mem, u32_zero_value, index);
         }

@@ -137,6 +137,7 @@ public:
         })};
         auto& image = image_resources[index];
         image.is_atomic |= desc.is_atomic;
+        image.is_integer_atomic |= desc.is_integer_atomic;
         image.is_written |= desc.is_written;
         return index;
     }
@@ -260,6 +261,8 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         .sharp_fetch = ConstructSharpFetch<AmdGpu::Image>(resource.sharps[0]),
         .is_depth = bool(inst_info.is_depth),
         .is_atomic = is_atomic,
+        .is_integer_atomic = is_atomic && inst.GetOpcode() != IR::Opcode::ImageAtomicFMax32 &&
+                             inst.GetOpcode() != IR::Opcode::ImageAtomicFMin32,
         .is_array = bool(inst_info.is_array),
         .is_written = is_written,
         .is_r128 = bool(inst_info.is_r128),

@@ -169,6 +169,7 @@ struct ImageResource {
     SharpFetch<AmdGpu::Image> sharp_fetch{};
     bool is_depth{};
     bool is_atomic{};
+    bool is_integer_atomic{};
     bool is_array{};
     bool is_written{};
     bool is_r128{};
@@ -201,6 +202,9 @@ struct ImageResource {
         if (packed != IR::PackedTexel::None) {
             ViewPackedTexels(image);
         }
+        if (is_integer_atomic) {
+            ViewAtomicTexels(image);
+        }
         return image;
     }
 
@@ -220,6 +224,24 @@ struct ImageResource {
         image.dst_sel_y = u64(num_dwords > 1 ? CompSwizzle::Green : CompSwizzle::Zero);
         image.dst_sel_z = u64(num_dwords > 2 ? CompSwizzle::Blue : CompSwizzle::Zero);
         image.dst_sel_w = u64(num_dwords > 3 ? CompSwizzle::Alpha : CompSwizzle::Zero);
+    }
+
+    /// Integer atomics work on the bits of a 32-bit texel whatever its number format says, and
+    /// also on the image that stands in for an empty T#.
+    constexpr void ViewAtomicTexels(AmdGpu::Image& image) const noexcept {
+        const auto format = AmdGpu::DataFormat(image.data_format);
+        if (PackedTexelFormat(format) != AmdGpu::DataFormat::Format32) {
+            return;
+        }
+        if (format != AmdGpu::DataFormat::Format32) {
+            using AmdGpu::CompSwizzle;
+            image.data_format = u64(AmdGpu::DataFormat::Format32);
+            image.dst_sel_x = u64(CompSwizzle::Red);
+            image.dst_sel_y = u64(CompSwizzle::Zero);
+            image.dst_sel_z = u64(CompSwizzle::Zero);
+            image.dst_sel_w = u64(CompSwizzle::Zero);
+        }
+        image.num_format = u64(AmdGpu::NumberFormat::Uint);
     }
 
     constexpr bool Fetch(const u32* flatbuf, AmdGpu::Image* out) const {

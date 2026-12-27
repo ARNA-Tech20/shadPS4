@@ -33,9 +33,11 @@ enum ImageFlagBits : u32 {
     GpuDirty = 1 << 2, ///< Image contents have been modified from the GPU (valid data in buffer
                        ///< cache)
     Dirty = MaybeCpuDirty | CpuDirty | GpuDirty,
-    GpuModified = 1 << 3, ///< Contents have been modified from the GPU
-    Registered = 1 << 6,  ///< True when the image is registered
-    Collected = 1 << 7,   ///< Image is being garbage collected
+    GpuModified = 1 << 3,      ///< Contents have been modified from the GPU
+    Registered = 1 << 6,       ///< True when the image is registered
+    Collected = 1 << 7,        ///< Image is being garbage collected
+    MaybeOverwritten = 1 << 8, ///< A shader could have written the image's memory through a buffer
+                               ///< covering much more, so neither copy is known to be the newer one
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
 
@@ -108,6 +110,13 @@ struct Image : public Common::LRUNode<> {
 
     bool IsRegistered() const {
         return True(flags & ImageFlagBits::Registered);
+    }
+
+    /// Marks the contents as newer than anything in guest memory and the buffer cache.
+    void MarkGpuModified() {
+        flags |= ImageFlagBits::GpuModified;
+        flags &= ~ImageFlagBits::MaybeOverwritten;
+        gpu_write_order = ++num_gpu_writes;
     }
 
     bool HasGpuValidData() const {
@@ -189,6 +198,7 @@ public:
     u64 tick_accessed_last{};
     u64 cpu_hash{};
     u64 gpu_hash{};
+    u64 gpu_write_order{}; ///< Overlapping images reach the buffer cache oldest write first
     u64 head_hash{};
     u64 tail_hash{};
 
@@ -209,6 +219,7 @@ public:
 
 private:
     static Common::IncrementalIdProvider<u64> global_image_uid;
+    static inline u64 num_gpu_writes{};
 };
 
 } // namespace VideoCore

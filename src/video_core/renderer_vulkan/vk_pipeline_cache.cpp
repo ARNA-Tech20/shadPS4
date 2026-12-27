@@ -410,7 +410,7 @@ PipelineCache::~PipelineCache() = default;
 
 /// One shader or pipeline state that is not supported used to close the whole game. Now only what
 /// uses it is missing from the picture. Every reason is reported once.
-static void ReportSkipped(std::string_view what, std::string_view reason) {
+void ReportSkipped(std::string_view what, std::string_view reason) {
     static constexpr size_t MaxReports = 256;
     static std::mutex seen_mutex;
     static std::unordered_set<std::string> seen;

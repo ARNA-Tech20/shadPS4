@@ -34,6 +34,10 @@ struct Info;
 
 namespace Vulkan {
 
+/// ArnaSX: one shader, texture or state this build does not support used to close the whole game.
+/// Now only what uses it is missing from the picture. Logs that it was left out, once per reason.
+void ReportSkipped(std::string_view what, std::string_view reason);
+
 class Instance;
 class Scheduler;
 class ShaderCache;

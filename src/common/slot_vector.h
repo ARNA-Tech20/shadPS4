@@ -75,9 +75,14 @@ public:
     }
 
     template <typename... Args>
-    SlotId Insert(Args&&... args) noexcept {
+    SlotId Insert(Args&&... args) {
         const u32 index = FreeValueIndex();
-        new (&values[index]) T(std::forward<Args>(args)...);
+        try {
+            new (&values[index]) T(std::forward<Args>(args)...);
+        } catch (...) {
+            free_list.push_back(index);
+            throw;
+        }
         SetStorageBit(index);
         return SlotId{index};
     }
