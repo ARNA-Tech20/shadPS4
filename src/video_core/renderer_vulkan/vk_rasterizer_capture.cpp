@@ -30,7 +30,7 @@ std::optional<FrameCapture::Source> Rasterizer::PreparePicture(
         .height = std::max(info.size.height >> written.level, 1u),
         .num_samples = image.backing->num_samples,
         .num_bits = info.num_bits,
-        .is_block = info.props.is_block,
+        .is_block = info.props.is_block != 0,
     };
     if (written.level >= info.resources.levels || written.layer >= info.resources.layers) {
         return std::nullopt;
